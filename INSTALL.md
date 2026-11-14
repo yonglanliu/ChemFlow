@@ -154,6 +154,15 @@ With the base **ChemFlow** environment installed and activated, use ChemFlow to 
 the heavier compute environments. Each lives in its own conda env and is linked back
 to ChemFlow.
 
+The split is deliberate: the docking engines pin mutually incompatible Torch
+versions, and the free-energy stack is kept clear of the ML dependencies so it stays
+solvable on a low-memory login node. To list what can be installed, which you
+already have, and the equivalent env-file recipe for each:
+
+```bash
+chemflow list-available
+```
+
 ### From the desktop (recommended)
 
 Launch the app and open the **Environments** page (*Install compute environments*).

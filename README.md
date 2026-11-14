@@ -17,14 +17,21 @@ prediction, virtual screening, free-energy calculations, and cheminformatics.</p
 
 Refer to the <a href="https://github.com/yonglanliu/ChemFlow/blob/main/INSTALL.md">installation guide</a> for environment setup (conda/mamba), the ChemFlow and AlchemForge/OpenFE environments, the desktop app, and HPC notes.
 
+ChemFlow uses one conda environment per concern — the docking engines pin
+incompatible Torch versions, and the free-energy stack is kept clear of the ML
+dependencies so it stays solvable on a login node. To see what is available and
+which you already have:
+
+```bash
+chemflow list-available
+```
+
 ## Tutorials
 
 Step-by-step guides live in <a href="https://github.com/yonglanliu/ChemFlow/blob/main/tutorials/README.md">tutorials/</a>:
 
 - <a href="https://github.com/yonglanliu/ChemFlow/blob/main/tutorials/HPC_GUIDE.md">Running on HPC</a> — free-energy, PyRosetta and REINVENT4 workflows on a SLURM GPU cluster.
-- <a href="https://github.com/yonglanliu/ChemFlow/blob/main/tutorials/MEMBRANE_PREP.md">Membrane system prep for OpenFE</a> — fix a Maestro/Desmond membrane PDB for `ProteinMembraneComponent`.
-- <a href="https://github.com/yonglanliu/ChemFlow/blob/main/tutorials/OPENFE_MEMBRANE_INPUT.md">Membrane input (sol.cif) for OpenFE RBFE</a> — save an equilibrated membrane as a wrapped mmCIF; fixes the step-0 NaN crash.
-- <a href="https://github.com/yonglanliu/ChemFlow/blob/main/tutorials/MEMBRANE_WRAP_PBC.md">Wrapping a membrane with <code>alchemforge wrap-pbc</code></a> — read the chorus box from Schrödinger, then rotate/wrap/center in one command; fixes the step-0 NaN crash.
+- <a href="https://github.com/yonglanliu/ChemFlow/blob/main/tutorials/OPENFE_MEMBRANE_INPUT.md">Membrane systems for OpenFE</a> — build a trimmed bilayer or repair an existing one, then run it: four routes in, the clash preflight, and how to read a running job.
 - <a href="https://github.com/yonglanliu/ChemFlow/blob/main/tutorials/3D_VIEWER.md">Configuring the 3D viewer</a> — vendor 3Dmol.js for offline use, enable WebGL on headless HPC nodes, and read the affinity/pIC50 scores.
 - <a href="https://github.com/yonglanliu/ChemFlow/blob/main/tutorials/ACTIVE_LEARNING_SCREENING.md">Active learning virtual screening</a> — screen an ultra-large library with a Chemprop surrogate + Glide/VSW/Vina oracle (`chemflow active-learn`).
 

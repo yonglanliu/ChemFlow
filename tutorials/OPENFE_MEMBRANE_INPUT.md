@@ -1,182 +1,282 @@
-# Preparing a Desmond/Maestro membrane system for OpenFE RBFE
-
-How to turn an equilibrated Desmond/Maestro membrane system into a structure OpenFE
-RBFE can actually run — a **wrapped, box‑consistent mmCIF with the protein whole and
-embedded in the bilayer**. Getting this wrong is the #1 cause of a complex‑leg crash:
-
-```
-Potential energy is NaN after 0 attempts of integration ...
-Propagating replica 0 at state 0 resulted in a NaN!
-```
-
-That NaN is the *input structure*, not the alchemy, GPU, temperature, charge, or
-surface tension. At state 0 (the physical endpoint) OpenMM images every atom into
-the periodic box; if the frame isn't wrapped, atoms land on top of their periodic
-images (two ions at ~0.5 Å → infinite Coulomb energy) and it NaNs before step 1.
-A quick way to confirm this is the cause: count atoms outside the box in the saved
-`nan-error-logs` state (see the last section) — a healthy system is ~0%, a broken
-one is 12–90%.
+# Membrane systems for OpenFE
 
 ---
 
-## The rules
+## **Two Routes**
 
-1. **Never `trj_align` or `trj_unwrap` the FEP input.** Both move atoms relative to
-   the box and are the usual cause of this NaN:
+## Route A — Prepare the System with ChemFlow
 
-   - `trj_unwrap` makes molecules continuous across frames → coordinates drift far
-     outside the box (we saw 91% of atoms outside).
-   - `trj_align` rigidly **rotates** the system while the box vectors stay
-     axis‑aligned → the tilted slab no longer fits its cell.
-     For RBFE the orientation is irrelevant (OpenFE builds each edge in its own box),
-     so there is never a reason to align the FEP input.
-2. **Center on the PROTEIN, then wrap whole molecules.** Centering on the *membrane*
-   pushes the protein into a neighboring periodic image — it ends up as a separate
-   blob beside the box instead of embedded in the bilayer. Centering on the protein
-   keeps it whole and in the middle; the bilayer and water tile around it.
-3. **Keep every molecule whole.** Wrapping per‑atom (or per‑residue for a
-   multi‑residue protein) splits the protein across a face → a stretched peptide
-   bond → NaN. Desmond's wrap keeps molecules whole; use it.
-4. **Export mmCIF, not PDB.** A solvated membrane is usually >99,999 atoms; PDB's
-   serial column overflows and Maestro writes Hybrid36 (`A000G`) that OpenMM can't
-   read. mmCIF has no such limit, and `create_json` accepts it.
+* Build a new membrane system. ChemFlow extends OpenMM Modeller’s membrane-building functionality by trimming excess membrane regions in the XY plane, substantially reducing system size. It then applies a defined, multistage relaxation and equilibration protocol to prepare the system for relative binding free energy (RBFE) calculations.
+* Use an existing, equilibrated membrane. ChemFlow solvates the protein–membrane system, then performs two stages of relaxation: NVT followed by NPT. The assembled system should be checked for equilibration before RBFE calculations.
 
-Also: **don't run `pdbfixer`** on a pre‑equilibrated membrane — unnecessary, and it
-chokes on the serial overflow.
+### Standalone: the same build + relax from the CLI
 
-> It is **normal** for the bilayer to span the whole X/Y box and touch the faces —
-> the membrane is periodic and tiles across the boundary. That is not "out of the
-> box." The only thing that must not happen is a single molecule cut across a face.
+The pipeline runs without an RBFE job. Every step takes its config as a **positional
+argument**, and each has the same `validate` / `stage` / `run` trio — `validate`
+checks the YAML without touching OpenMM, `stage` writes a runner script you can
+submit to SLURM, `run` executes it now.
+
+**1. Generate the configs.** Both are fully commented, ready to edit:
+
+```bash
+chemflow openmm modeling generate membrane --input-pdb receptor.pdb --ligand ligands.sdf --lipid POPC   # -> membrane_build.yaml
+
+chemflow openmm modeling generate relax                          # -> membrane_relax.yaml
+
+chemflow openmm modeling generate md --system-type membrane      # -> md.yaml (optional)
+```
+
+- **`receptor.pdb`** contains the protein and all bound ligands.
+- **`ligands.sdf`** contains all ligand structures and serves as the template for generating their force-field parameters.
+
+**2. Build the trimmed bilayer:**
+
+```bash
+chemflow openmm modeling build-membrane validate membrane_build.yaml
+
+chemflow openmm modeling build-membrane run      membrane_build.yaml
+```
+
+**3. Relax it** — the staged, restrained ladder:
+
+```bash
+chemflow openmm modeling relax-membrane validate membrane_relax.yaml
+
+chemflow openmm modeling relax-membrane run      membrane_relax.yaml
+```
+
+**Or chain them in one shot**, wiring each step's output into the next. This one
+takes flags rather than a positional, and writes both PDB and mmCIF (the mmCIF is
+what you hand to OpenFE):
+
+```bash
+chemflow openmm modeling assemble validate --build membrane_build.yaml --relax membrane_relax.yaml
+
+chemflow openmm modeling assemble run      --build membrane_build.yaml --relax membrane_relax.yaml
+# add --md md.yaml to continue into production MD
+```
+
+For a long build on a cluster, `stage` instead of `run` writes the runner script to
+submit:
+
+```bash
+chemflow openmm modeling build-membrane stage membrane_build.yaml
+
+chemflow openmm modeling relax-membrane stage membrane_relax.yaml
+```
+
+### Custom dimensions — a smaller box than `addMembrane` gives
+
+```yaml
+# membrane_build.yaml
+build:
+  lipid_type: POPC          # POPC POPE DLPC DLPE DMPC DOPC DPPC
+  scale_factor: 0.6         # XY shrink of the solute while lipids are placed
+  x_padding: 1.0            # nm beyond the protein in X, each side
+  y_padding: 1.0            # nm, Y
+  z_padding: 1.0            # nm, water above/below the bilayer
+  membrane_center_z: 0.0  # nm, the bilayer midplane in YOUR frame
+  # boxsize: [8.0, 8.0, 10.0]     # nm — set the dimensions explicitly instead
+  # box_vectors: [[8,0,0],[0,8,0],[0,0,10]]
+```
+
+**`membrane_center_z` is not optional.** The protein must also be OPM-oriented (bilayer normal along Z) if set the value as 0.0.
 
 ---
 
-## Step 1 — center on the protein and wrap
+## Route B — fix an existing equilibrated system
 
-Operate on the Desmond `-out.cms` + trajectory (`_trj`). Centering is a
-lattice‑preserving shift (unlike alignment), so it's safe:
+### B1 — rebuild the water
+
+1. **Strip bulk water**, keeping a thin shell — e.g. delete waters more than 3 Å from
+   the solute. This discards exactly the population carrying the overlaps while
+   keeping structural waters near the protein.
+2. **Re-solvate and re-ionise:**
+
+   ```bash
+   chemflow openmm modeling build-membrane run membrane_build.yaml
+   ```
+3. **Re-equilibrate with restraints** — NVT then NPT, restraining protein, ligands
+   and cofactors, so fresh water packs around a fixed solute without disturbing the
+   binding pose:
+
+   ```bash
+   chemflow openmm modeling relax-membrane run membrane_relax.yaml
+   ```
+
+### B2 — one command: `alchemforge wrap-pbc`
+
+Point it straight at the **`.mae`** if you have one: a Maestro `.mae` carries
+explicit bonds *and* the chorus box, so neither `--box…` nor `--guess-bonds` is
+needed.
+
+```bash
+conda activate alchemforge     # needs openmm; .mae reading also needs $SCHRODINGER
+
+alchemforge wrap-pbc complex.mae complex_wrapped.cif --center protein
+```
+
+From a CIF/PDB with no bonds and no box, supply the box and perceive bonds:
+
+```bash
+alchemforge wrap-pbc complex.cif complex_wrapped.cif \
+    --box-from-cms jobname-out.cms \
+    --center protein --guess-bonds
+```
+
+**Where the box comes from** — pick one:
+
+- `--box-from-cms jobname-out.cms` — reads the box, tilt included, straight from the
+  `.cms` via `$SCHRODINGER/run`. No hand-copied numbers. Easiest.
+- `--box9-ang "…"` — the nine chorus-box values yourself (Å, row-major `a,b,c`).
+- *nothing* — a `CRYST1`/`_cell` in the input is read automatically. **But** a
+  Maestro/Desmond export usually has none, and `CRYST1` cannot store Desmond's
+  lab-frame tilt — only the `.cms` has that. For a tilted box use one of the above.
+
+Either `.cms` route rotates the coordinates into the box frame and writes the output
+axis-aligned, so your `complex_box_vectors` are just the three edge **lengths**.
+
+Reading Desmond's box directly, if you want to see it:
+
+```bash
+$SCHRODINGER/run python3 -c "
+from schrodinger.application.desmond.packages import topo
+_, cms = topo.read_cms('jobname-out.cms')
+print(cms.box)     # 9 numbers, row-major a,b,c (Angstrom)
+"
+# [122.13, 2.57, -8.64, -2.77, 124.12, -2.21, 9.77, 2.69, 138.76]
+```
+
+**Read the printout:**
+
+```
+molecules: 71234  (6210 multi-atom, 210337/216337 atoms carry bonds)
+rotated coordinates into the box frame (box was tilted 3.6 deg off the axes)
+centered 'protein' group (6180 atoms) at the box centre
+box (nm):          [12.246, 12.417, 13.913]  <- use these as complex_box_vectors
+bonds re-joined:   5417  (molecules that were split across a face)
+largest molecule extent (nm): [8.21, 7.94, 9.03]
+atoms outside box: before 38.0%  ->  after 0.00%
+wrote complex_wrapped.cif
+```
+
+- **`bonds re-joined:` > 0** confirms molecules were split across a face.
+- **`largest molecule extent` < box on every axis.** If it instead *errors* that a
+  molecule is bigger than the box, connectivity is missing — see Troubleshooting.
+
+### B3 — all-Schrödinger
+
+**Center and wrap.** Centering is a lattice-preserving shift, unlike alignment:
 
 ```bash
 $SCHRODINGER/run trj_center.py jobname-out.cms jobname_trj centered -asl "protein"
 ```
 
-This writes `centered-out.cms` + `centered_trj` with the protein centered and whole
-and everything wrapped around it. (Maestro GUI equivalent: Trajectory panel →
-settings → Center on ASL `protein`, enable Wrap.)
+(GUI: Trajectory panel → settings → Center on ASL `protein`, enable Wrap.) If the
+protein straddles the Z boundary afterwards, that still means center on `protein` —
+not on the membrane.
 
-If the protein happens to straddle the Z boundary after centering, that still means
-center on `protein` — not on the membrane.
-
----
-
-## Step 2 — extract the frame you want
-
-`trj2mae.py` selects frames by a 0‑based slice. **Set `-align-asl ""`** so it does
-**not** rotate, and `-extract-asl "all"` to keep the whole system:
+**Extract the frame.** `-align-asl ""` is essential; the default aligns each frame
+onto the input CMS, which is a rotation and reintroduces the tilt:
 
 ```bash
-# frame 68 (0-based) of the centered trajectory, no alignment, whole system
+# frame 68 (0-based), no alignment, whole system
 $SCHRODINGER/run trj2mae.py centered-out.cms centered_trj frame68 \
     -s 68:69:1 -extract-asl "all" -align-asl ""
 #   (GUI player is 1-based: GUI frame 68 == index 67 -> use -s 67:68:1)
 
-# convert to mmCIF for OpenFE
 $SCHRODINGER/utilities/structconvert frame68*.mae* frame68.cif
 ```
 
-`-align-asl ""` is essential — the default aligns each frame onto the input CMS (a
-rotation), which reintroduces the tilt/NaN problem.
+---
+
+## Route C — assemble from separately exported pieces
+
+For a Maestro system that won't load at all: exported to one PDB, the water
+hydrogens are missing or inconsistent, ions and solvent are bookkept differently,
+and the combined topology confuses `ProteinMembraneComponent.from_pdb_file`.
+
+**Export the pieces** from Maestro:
+
+- `protein.pdb` — protein only
+- `membrane.pdb` — lipids only
+- `sol.pdb` — water + ions; **delete the water hydrogens**, export as `sol_noh.pdb`
+- `cofactors.sdf` — cofactors (optional)
+
+Cofactors stay an SDF: OpenFE treats them as `SmallMoleculeComponent`s, so they are
+**not** merged into the complex PDB. Point `cofactor_sdf` at them separately.
+
+**One command** does the hydrogen repair and the merge:
+
+```bash
+conda run -n alchemforge python -m chemflow.fe.openfe.membrane_assembly \
+    --protein protein.pdb \
+    --membrane membrane.pdb \
+    --solvent sol_noh.pdb \
+    --output complex.pdb
+```
+
+Writes `fixed_sol.pdb` (hydrogens re-added) and `complex.pdb` (merged), keeping the
+`CRYST1` box from the inputs when present. Useful flags: `--fixed-solvent PATH`,
+`--ph 7.0`, `--solvent-has-hydrogens` (skip PDBFixer).
+
+<details>
+<summary>Equivalent by hand</summary>
+
+```bash
+pdbfixer sol_noh.pdb --output=fixed_sol.pdb --add-atoms=all
+```
+
+```python
+from openmm.app import Modeller, PDBFile
+
+protein = PDBFile("protein.pdb")
+lipids  = PDBFile("membrane.pdb")
+water   = PDBFile("fixed_sol.pdb")
+
+modeller = Modeller(protein.topology, protein.positions)
+modeller.add(lipids.topology, lipids.positions)
+modeller.add(water.topology, water.positions)
+
+with open("complex.pdb", "w") as f:
+    PDBFile.writeFile(modeller.topology, modeller.positions, f)
+```
+
+Load with `openmm.app.PDBFile` rather than OpenFE's reader — it avoids OpenFE's
+protein-only sanitisation of the lipid and solvent files.
+
+</details>
+
+A system assembled this way has still never been equilibrated as a whole. Run it
+through **B1 steps 2–3** before using it for RBFE.
 
 ---
 
-## Step 3 — verify in VMD before you run
+## Verify before you submit
 
-Load `frame68.cif`, then in **Extensions → Tk Console**:
+**In VMD.** Load the structure, then Extensions → Tk Console:
 
 ```tcl
 package require pbctools
-pbc set {122.46 124.17 139.13 90 90 90} -all   ;# your box in ANGSTROM (= complex_box_vectors * 10)
-pbc box -center bb -width 3 -color blue         ;# draw the box centered on the system
-measure minmax [atomselect top all]             ;# system extent (Angstrom)
+pbc set {122.46 124.17 139.13 90 90 90} -all   ;# box in ANGSTROM (= complex_box_vectors * 10)
+pbc box
 ```
-
-What you should see:
-
-- The protein is **embedded in the cyan bilayer**, inside the box — not a separate
-  blob off to one side.
-- The extent is ≈ the box (a little larger is fine — whole molecules straddle the
-  faces). `pbc box -center bb` matters: the default draws the cell at the origin, so
-  a centered system looks offset even when it's correct.
-
-Numeric check (the real validity test is **no clashes**, not span ≤ box):
-
-```bash
-# writes nothing (checker mode): look only at the clash count
-python scripts/membrane_prep/wrap_cif_for_openfe.py frame68.cif /dev/null --box-nm 12.246,12.417,13.913
-#   atoms outside box: ~0-1%  (straddling molecules, fine)
-#   minimum-image clashes (<0.9 A): 0   <-- must be 0
-```
-
-(`scripts/membrane_prep/` also has `wrap_pdb_for_openfe.py` for PDB inputs, and
-`wrap_cif_for_openfe.py` can wrap directly too: `… in.cif out.cif --box-nm …`.)
-
-If clashes > 0, a molecule is still split or the packing is off — re‑do Step 1 with
-`-asl "protein"`, or minimize briefly before running.
 
 ---
 
-## Step 4 — point OpenFE at it and regenerate the JSON
+## Point OpenFE at it and regenerate the JSON
 
 ```yaml
 # rbfe.yaml
-protein_pdb: frame68.cif        # create_json accepts mmCIF (ProteinComponent.from_pdbx_file)
+protein_pdb: complex_wrapped.cif                 # mmCIF is accepted
 membrane_system: true
-complex_box_vectors: [12.246, 12.417, 13.913]   # nm; matches the cif's cell
+complex_box_vectors: [12.246, 12.417, 13.913]    # nm; the lengths wrap-pbc printed
+cofactor_sdf: cofactors.sdf                      # optional
+surface_tension: 0.0                             # bar·nm, tensionless
 ```
 
 ```bash
-chemflow openfe rbfe validate  rbfe.yaml
-chemflow openfe rbfe generate  rbfe.yaml   # REBUILDS json/ with the wrapped coordinates
+chemflow openfe rbfe validate rbfe.yaml
+chemflow openfe rbfe generate rbfe.yaml   # REBUILDS json/ with the new coordinates
 # then resubmit quickrun
 ```
-
-**Regenerating the JSON is mandatory** — `quickrun` reads the JSON, not the yaml, and
-the JSON has the coordinates baked in. Editing `protein_pdb` without re‑running
-`generate` changes nothing.
-
-Protocol notes for the membrane complex leg:
-
-- It is **pre‑solvated**, so the complex leg takes **no `SolventComponent`** (adding
-  one double‑counts water).
-- Use the **`MonteCarloMembraneBarostat`**; `surface_tension = 0` (tensionless) is
-  the standard, correct setting — it is *not* a cause of NaNs.
-- Matching the integrator temperature to your equilibration (e.g. 300 K) is fine but
-  optional; a 300 K → 310 K gap is harmless.
-
----
-
-## Triage if it still NaNs
-
-Point this at the run's `nan-error-logs/` state — it settles whether the input is
-the problem (it almost always is):
-
-```python
-import xml.etree.ElementTree as ET, numpy as np
-pos=[]; box=[]; cur=None
-for ev,el in ET.iterparse("iteration0-replica0-state0-state.xml", events=("start","end")):
-    if ev=="start" and el.tag=="PeriodicBoxVectors": cur=el.tag
-    if ev=="end":
-        if el.tag=="Position": pos.append([float(el.get(k)) for k in "xyz"])
-        elif el.tag in "ABC" and cur=="PeriodicBoxVectors": box.append([float(el.get(k)) for k in "xyz"])
-        if el.tag=="PeriodicBoxVectors": cur=None
-        el.clear()
-pos=np.array(pos); L=np.diag(np.array(box))
-print("atoms outside box: %.1f%%" % (100*((pos<0)|(pos>L)).any(1).mean()))
-```
-
-- **~0%** → the input is fine; look elsewhere (bad ligand parameters, a genuine clash
-  — decompose the energy by force group; `NonbondedForce` NaN = overlap).
-- **>a few %** → still unwrapped/aligned; an `align`/`unwrap` slipped back in, or you
-  edited `protein_pdb` without regenerating the JSON. Redo Steps 1–4.
-
-Ruled out by this single number: GPU/CUDA, temperature, net charge, and surface
-tension never produce a step‑0 NaN — a frame that doesn't fit its box does.
