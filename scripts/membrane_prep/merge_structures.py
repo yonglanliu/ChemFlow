@@ -31,7 +31,7 @@ def main() -> int:
     from openmm import Vec3, unit
     from openmm.app import Modeller
 
-    from chemflow.fe.openmm_modeling.membrane_relax import read_structure, write_pdb
+    from alchemforge.openmm_modeling.membrane_relax import read_structure, write_pdb
 
     first = read_structure(args.inputs[0])
     modeller = Modeller(first.topology, first.positions)

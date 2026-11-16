@@ -30,7 +30,7 @@ def main() -> int:
         sys.exit(__doc__)
     path = Path(sys.argv[1])
 
-    from chemflow.fe.openmm_modeling.membrane_relax import read_structure
+    from alchemforge.openmm_modeling.membrane_relax import read_structure
 
     # add_bonds=False: show the file AS IT IS, before any repair.
     structure = read_structure(path, add_bonds=False)
