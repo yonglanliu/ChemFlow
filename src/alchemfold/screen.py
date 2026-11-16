@@ -34,12 +34,19 @@ _SCORE_DIRECTION = {
     "aggregate_score": True,
     "affinity_probability_binary": True,
     "affinity_pred_value": False,  # predicted ΔG-like, lower = stronger binder
+    # GNINA (see alchemfold.gnina.batch)
+    "cnn_affinity": True,          # predicted pK — higher = tighter
+    "cnn_score": True,             # CNN pose quality 0..1 — higher = more plausible
+    "affinity": False,             # empirical Vina/Vinardo kcal/mol — lower = better
 }
 
 _AUTO_METRIC = {
     "boltz": ("affinity_pred_value", "confidence_score"),
     "chai": ("aggregate_score", "ptm", "confidence"),
     "diffdock": ("confidence",),
+    # CNNaffinity ranks COMPOUNDS against each other; CNNscore only says whether a
+    # pose is geometrically plausible, so it is the fallback, not the default.
+    "gnina": ("cnn_affinity", "cnn_score", "affinity"),
 }
 
 
@@ -217,10 +224,27 @@ def _shard_dock_yaml(conf, shard_smi: Path, shard_workdir: Path,
     if pocket:
         cfg["pocket"] = {
             "max_distance": float(getattr(pocket, "max_distance", 6.0)),
+            "force": bool(getattr(pocket, "force", False)),
             "contacts": [{"chain": c.chain, "residue": int(c.residue)}
                          for c in (getattr(pocket, "contacts", []) or [])],
         }
+    # Receptor template + contact/bond constraints apply to every shard alike.
+    if getattr(conf, "templates", None):
+        cfg["templates"] = _plain(conf.templates)
+    if getattr(conf, "constraints", None):
+        cfg["constraints"] = _plain(conf.constraints)
     return cfg
+
+
+def _plain(obj):
+    """Namespaces (from the loaded config) -> plain dict/list for YAML."""
+    from types import SimpleNamespace
+
+    if isinstance(obj, SimpleNamespace):
+        return {k: _plain(v) for k, v in vars(obj).items()}
+    if isinstance(obj, (list, tuple)):
+        return [_plain(v) for v in obj]
+    return obj
 
 
 def _slurm_ntasks(slurm) -> str:
@@ -288,13 +312,17 @@ def stage(config_path) -> int:
         )
 
     slurm = conf.slurm
+    # SLURM job names follow the assigned job name (e.g. Boltz_dock / Boltz_dock_rank).
+    job = str(getattr(conf, "jobname", "") or "").strip()
+    dock_name = job or "screen_dock"
+    rank_name = f"{job}_rank" if job else "screen_rank"
     account = f"#SBATCH --account={slurm.account}\n" if str(getattr(slurm, "account", "")).strip() else ""
     python = sys.executable
 
     array_sh = workdir / "dock_array.sh"
     array_sh.write_text(
         "#!/bin/bash\n"
-        f"#SBATCH --job-name=screen_dock\n"
+        f"#SBATCH --job-name={dock_name}\n"
         f"#SBATCH --partition={slurm.partition}\n"
         f"{account}"
         f"#SBATCH --array=0-{n - 1}\n"
@@ -318,7 +346,7 @@ def stage(config_path) -> int:
     rank_sh = workdir / "rank.sh"
     rank_sh.write_text(
         "#!/bin/bash\n"
-        "#SBATCH --job-name=screen_rank\n"
+        f"#SBATCH --job-name={rank_name}\n"
         # Ranking is CPU-only: never use the GPU partition (clusters reject a gpu
         # partition request with no GPU). Use rank_partition, else the cluster default.
         f"{rank_partition}"

@@ -1,6 +1,6 @@
 """Configuration for AlchemFold virtual screening (sharded, HPC, ranked).
 
-Screening runs the same docking engines (Boltz-2 / Chai-1 / DiffDock) over a
+Screening runs the same docking engines (Boltz-2 / Chai-1 / DiffDock / GNINA) over a
 large ligand library: combine one or more library files, split them into shards,
 dock each shard as an independent SLURM array task (across GPUs/CPUs/nodes), then
 rank all results and keep the top hits.
@@ -137,7 +137,9 @@ def load_config(path: str | Path) -> SimpleNamespace:
         # job folder (don't nest <jobname>/<jobname>).
         conf.workdir = str(parent if in_job_folder else Path(conf.workdir) / jobname)
 
-    for key in ("receptor_pdb", "diffdock_model_dir", "diffdock_config", "diffdock_dir"):
+    for key in ("receptor_pdb", "diffdock_model_dir", "diffdock_config", "diffdock_dir",
+                "gnina_binary", "gnina_input_poses", "gnina_autobox_ligand",
+                "gnina_flexdist_ligand", "gnina_cnn_model", "gnina_cnn_weights"):
         value = getattr(conf, key, None)
         if value:
             setattr(conf, key, _resolve(base_dir, value))
@@ -164,6 +166,11 @@ def load_config(path: str | Path) -> SimpleNamespace:
         msa = getattr(protein, "msa", None)
         if msa and str(msa) not in {"empty", "server"}:
             protein.msa = _resolve(base_dir, msa)
+    # Receptor templates resolve relative to the config, like every other input file.
+    for template in getattr(conf, "templates", []) or []:
+        cif = getattr(template, "cif", None)
+        if cif:
+            template.cif = _resolve(base_dir, cif)
     return conf
 
 
@@ -179,14 +186,14 @@ def validate_config(conf: SimpleNamespace) -> None:
     if library not in SUPPORTED_LIBRARIES:
         raise ValueError(f"library must be one of {sorted(SUPPORTED_LIBRARIES)}")
 
-    if engine == "diffdock":
+    if engine in ("diffdock", "gnina"):
         rp = getattr(conf, "receptor_pdb", None)
         if not rp or not Path(rp).is_file():
-            raise ValueError("engine: diffdock needs 'receptor_pdb' (an existing receptor "
+            raise ValueError(f"engine: {engine} needs 'receptor_pdb' (an existing receptor "
                              f"structure file; got {rp!r})")
         slurm_ = getattr(conf, "slurm", None)
         if slurm_ is not None and int(getattr(slurm_, "gpus_per_task", 1)) > 1:
-            raise ValueError("DiffDock uses 1 GPU per shard — set slurm.gpus_per_task: 1 and "
+            raise ValueError(f"{engine} uses 1 GPU per shard — set slurm.gpus_per_task: 1 and "
                              "use more shards (n_shards) for parallelism")
     elif not (getattr(conf, "proteins", []) or []):
         raise ValueError("screening requires at least one receptor (protein) chain")
@@ -203,6 +210,16 @@ def validate_config(conf: SimpleNamespace) -> None:
 
     if bool(getattr(conf, "predict_affinity", False)) and engine != "boltz":
         raise ValueError("predict_affinity is only available with engine: boltz (Boltz-2)")
+    if engine not in ("diffdock", "gnina"):
+        from alchemfold.dock_config import _validate_constraints, _validate_templates
+        from alchemfold.dock_run import _screen_chain_id
+
+        # Each library ligand is added as chain `_screen_chain_id`, so constraints may
+        # refer to it (e.g. "L:1"); validate against a copy that has that chain.
+        with_lig = SimpleNamespace(**vars(conf))
+        with_lig.ligands = [SimpleNamespace(id=_screen_chain_id(conf))]
+        _validate_templates(with_lig)      # receptor templates (Boltz-2 only)
+        _validate_constraints(with_lig)    # contact / bond restraints (Boltz-2 only)
     jobname = str(getattr(conf, "jobname", "") or "").strip()
     if jobname and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", jobname):
         raise ValueError("jobname may contain only letters, digits, '.', '_' and '-' "
@@ -254,6 +271,51 @@ def write_stage_runner(config_path: str | Path, task_directory: str | Path) -> t
     return runner, config_path
 
 
+def _gnina_screen_block(*, mode, exhaustiveness, num_modes, cnn_scoring, cnn, scoring,
+                        autobox_ligand, autobox_add, pose_sort_order,
+                        whole_receptor: bool, no_gpu: bool, binary) -> str:
+    """GNINA settings for a generated SCREENING config (engine: gnina).
+
+    Screening defaults differ from single-ligand docking: fewer reported poses (only the
+    best one is kept per compound anyway) and ``CNNaffinity`` ordering, which is what
+    ranks compounds against each other rather than ranking poses of one compound.
+    """
+    lines = ["# --- GNINA: CNN-scored docking in a box -------------------------\n"]
+    if binary:
+        lines.append(f'gnina_binary: "{binary}"\n')
+    else:
+        lines.append("# gnina_binary: \"/path/to/gnina\"      # auto-detected from "
+                     "`chemflow gnina-env install`\n")
+    lines.append(f'gnina_mode: "{mode or "dock"}"                    # dock | minimize | score\n')
+    lines.append("# The box: a pocket block above, or one of these —\n")
+    if autobox_ligand:
+        lines.append(f'gnina_autobox_ligand: "{autobox_ligand}"   # reference ligand marking the site\n')
+    else:
+        lines.append('# gnina_autobox_ligand: "crystal_ligand.sdf"  # box from a reference ligand\n')
+    lines.append(f"gnina_autobox_add: {float(autobox_add) if autobox_add else 4.0:g}"
+                 "                  # padding in Angstrom (GNINA default 4)\n")
+    lines.append("# gnina_center: [12.5, -3.0, 20.1]\n# gnina_size: [20.0, 20.0, 20.0]\n")
+    if whole_receptor:
+        lines.append("gnina_whole_receptor: true            # blind docking over the whole receptor\n")
+    lines.append(f"gnina_exhaustiveness: {int(exhaustiveness) if exhaustiveness else 8}"
+                 "                # Monte-Carlo chains; 8 is a good screening default\n")
+    lines.append(f"gnina_num_modes: {int(num_modes) if num_modes else 3}"
+                 "                     # poses kept per ligand (only the best is scored)\n")
+    if scoring and scoring != "default":
+        lines.append(f'gnina_scoring: "{scoring}"\n')
+    lines.append(f'gnina_cnn_scoring: "{cnn_scoring or "rescore"}"'
+                 "            # none | rescore (default) | refinement (~10x slower) | all\n")
+    if cnn:
+        lines.append(f'gnina_cnn: "{cnn}"\n')
+    else:
+        lines.append('# gnina_cnn: "fast"                   # a faster CNN for very large libraries\n')
+    lines.append(f'gnina_pose_sort_order: "{pose_sort_order or "CNNaffinity"}"'
+                 "    # ranks COMPOUNDS (not just poses) in a screen\n")
+    if no_gpu:
+        lines.append("gnina_no_gpu: true                    # CPU only\n")
+    return "".join(lines)
+
+
 def default_yaml_text(
     *,
     engine: str = "boltz",
@@ -279,6 +341,35 @@ def default_yaml_text(
     diffdock_steps: int = 20,
     diffdock_trajectory: bool = False,
     diffdock_batch_size: int | None = None,
+    gnina_mode: str = "dock",
+    # Accepted for signature parity with the single-run docking generator; a SCREEN
+    # always docks a library, so there are no pre-existing poses to rescore and no
+    # complex to split.
+    gnina_input_poses: str | None = None,
+    gnina_complex_pdb: str | None = None,
+    gnina_ligand_resname: str | None = None,
+    gnina_ligand_chain: str | None = None,
+    gnina_ligand_template_smiles: str | None = None,
+    gnina_keep_waters: bool = False,
+    gnina_exhaustiveness: int | None = None,
+    gnina_num_modes: int | None = None,
+    gnina_cnn_scoring: str | None = None,
+    gnina_cnn: str | None = None,
+    gnina_scoring: str | None = None,
+    gnina_autobox_ligand: str | None = None,
+    gnina_autobox_add: float | None = None,
+    gnina_pose_sort_order: str | None = None,
+    gnina_whole_receptor: bool = False,
+    gnina_no_gpu: bool = False,
+    gnina_binary: str | None = None,
+    templates: list | None = None,
+    constraints: list | None = None,
+    pocket_contacts: list | None = None,
+    pocket_max_distance: float = 6.0,
+    pocket_force: bool = False,
+    diffusion_samples: int = 1,
+    recycling_steps: int = 3,
+    sampling_steps: int = 200,
 ) -> str:
     """Return a commented example screening config."""
     sl = {"partition": "gpu", "account": "", "nodes": 1, "gpus_per_task": 1,
@@ -299,6 +390,34 @@ def default_yaml_text(
             '  - "library_part1.cxsmiles.bz2"\n')
     from alchemfold.dock_config import _format_proteins_block
     proteins_block = _format_proteins_block(proteins or [(protein_id, sequence)])
+    # Receptor steering (Boltz/Chai): template, contact/bond constraints, pocket. Applied to
+    # EVERY shard, so the whole library is docked into the same conformation.
+    from alchemfold.dock_config import (
+        _format_constraints_block, _format_templates_block, _parse_pocket_contacts)
+
+    steering_block = ""
+    if engine != "diffdock":
+        # Templates and bond/contact constraints are Boltz-2 features; the pocket block
+        # also applies to GNINA, where its contacts become the docking BOX.
+        if engine != "gnina":
+            if templates:
+                steering_block += _format_templates_block(templates)
+            if constraints:
+                steering_block += _format_constraints_block(constraints)
+        parsed = _parse_pocket_contacts(pocket_contacts, protein_id)
+        if parsed:
+            header = ("pocket:                         # binding-site residues -> the GNINA "
+                      "search box\n" if engine == "gnina" else
+                      "pocket:                         # binding-site constraint "
+                      "(binder = each library ligand)\n")
+            steering_block += (
+                header
+                + f"  max_distance: {float(pocket_max_distance):g}\n"
+                + f"  force: {'true' if pocket_force else 'false'}\n"
+                + "  contacts:\n"
+                + "".join(f"    - {{chain: {c}, residue: {r}}}\n" for c, r in parsed))
+        if steering_block:
+            steering_block += "\n"
     if engine == "diffdock":
         # DiffDock docks into a receptor STRUCTURE — no sequence needed.
         proteins_block = (
@@ -318,44 +437,76 @@ def default_yaml_text(
             f'  - id: "{protein_id}"\n'
             '    sequence: ""\n'
         )
+    elif engine == "gnina":
+        # GNINA docks into a receptor STRUCTURE inside a BOX — no sequence needed.
+        # The box comes from the pocket block above, or from one of the keys here.
+        proteins_block = (
+            f'receptor_pdb: "{receptor_pdb or "receptor.pdb"}"   # receptor structure all ligands are docked into\n'
+            + _gnina_screen_block(
+                mode=gnina_mode, exhaustiveness=gnina_exhaustiveness,
+                num_modes=gnina_num_modes, cnn_scoring=gnina_cnn_scoring, cnn=gnina_cnn,
+                scoring=gnina_scoring, autobox_ligand=gnina_autobox_ligand,
+                autobox_add=gnina_autobox_add, pose_sort_order=gnina_pose_sort_order,
+                whole_receptor=gnina_whole_receptor, no_gpu=gnina_no_gpu,
+                binary=gnina_binary)
+            + "proteins:                       # unused by GNINA (kept for config validation)\n"
+            f'  - id: "{protein_id}"\n'
+            '    sequence: ""\n'
+        )
+    # Only the chosen engine's settings are written (same rule as the single-run
+    # docking generator): a screen config that lists every engine's knobs invites
+    # editing a field this run will ignore.
+    _eng = str(engine).lower()
+    _cofolding = _eng in ("boltz", "chai")
+    _engine_block = ""
+    if _cofolding:
+        _engine_block = (
+            (
+                "predict_affinity: true          # Boltz-2 binding affinity (adds a model pass per ligand; "
+                "affinity_binder is set per ligand automatically)\n"
+                if predict_affinity else
+                "predict_affinity: false         # Boltz-2 only; set true for affinity + binder probability\n"
+            )
+            + "use_msa_server: true\n"
+            + f"diffusion_samples: {int(diffusion_samples)}\n"
+            + f"recycling_steps: {int(recycling_steps)}\n"
+        )
+        if _eng == "boltz":
+            _engine_block += (
+                f"sampling_steps: {int(sampling_steps)}               # Boltz-2 only\n"
+                + ("no_kernels: false               # Boltz-2 GPU kernels ON: needs the boltz env "
+                   "(chemflow boltz-env install)\n"
+                   if not no_kernels else
+                   "no_kernels: true                # Boltz-2 pure-PyTorch path (works without "
+                   "cuequivariance/trifast); false = use the kernels\n")
+                + (f'boltz_command: "{boltz_command}"   # Boltz-2 from its own env\n'
+                   if boltz_command else "")
+            )
+        elif _eng == "chai" and chai_command:
+            _engine_block += f'chai_command: "{chai_command}"   # Chai-1 from its own env\n'
+
     return (
         "# ===================================================================\n"
         "# AlchemFold virtual screening: dock a ligand library in parallel on HPC,\n"
         "# then rank and keep the top hits.\n"
         "#   combine ligand_files -> split into shards -> SLURM array (1 task/shard)\n"
         "#   -> each task docks its shard with the chosen engine -> rank -> top_k.\n"
+        "# Only this engine's settings are listed; regenerate to switch engines.\n"
         "# ===================================================================\n"
         "\n"
-        f'engine: "{engine}"              # boltz | chai | diffdock\n'
+        f'engine: "{engine}"              # boltz | chai | diffdock | gnina\n'
         f'library: "{library}"           # source catalog: zinc20 | enamine_real | custom\n'
         f'jobname: "{jobname}"            # all outputs go to <workdir>/<jobname>/ (shards, scripts, poses, results)\n'
         f'cleanup: {"true" if cleanup else "false"}                  # after ranking, delete shards/ (split library, work folders) if all ligands finished\n'
         'screen_out: "screen_output"\n'
-        + (
-            "predict_affinity: true          # Boltz-2 binding affinity (adds a model pass per ligand; "
-            "affinity_binder is set per ligand automatically)\n"
-            if predict_affinity else
-            "predict_affinity: false         # Boltz-2 only; set true for affinity + binder probability\n"
-        ) +
-        "use_msa_server: true\n"
-        'accelerator: "gpu"\n'
-        "diffusion_samples: 1\n"
-        "seed: 1\n"
-        + (
-            "no_kernels: false               # Boltz-2 GPU kernels ON: needs the boltz env "
-            "(chemflow boltz-env install)\n"
-            if not no_kernels else
-            "no_kernels: true                # Boltz-2 pure-PyTorch path (works without "
-            "cuequivariance/trifast); false = use the kernels\n"
-        )
-        + (f'boltz_command: "{boltz_command}"   # Boltz-2 from its own env\n'
-           if boltz_command else "")
-        + (f'chai_command: "{chai_command}"   # Chai-1 from its own env\n'
-           if chai_command else "")
+        "keep_raw: false                 # true = keep each shard's raw engine output (default: delete what finished OK)\n"
+        + _engine_block
+        + 'accelerator: "gpu"\n'
+        + "seed: 1\n"
         + "\n"
         + proteins_block
-        + "# receptor_pdb: receptor.pdb     # for engine: diffdock\n"
-        "\n"
+        + steering_block
+        + "\n"
         + files_block
         + "\n"
         "# Dock only a subset of a huge catalog (Enamine REAL is billions). 0 = all.\n"

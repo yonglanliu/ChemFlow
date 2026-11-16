@@ -92,7 +92,7 @@ def run_from_config(config_path):
     import numpy as np
     from openmm.app import ForceField
 
-    from chemflow.fe.openmm_modeling.membrane_relax import _register_small_molecule
+    from alchemforge.openmm_modeling.membrane_relax import _register_small_molecule
 
     conf = load_config(config_path)
     validate_config(conf)

@@ -228,7 +228,7 @@ class OpenFESeptopWorkflowPage(QTabWidget):
         if not source:
             return
         try:
-            from chemflow.fe.openfe.utils.charge_report import molecule_svg
+            from alchemforge.openfe.utils.charge_report import molecule_svg
             svg = molecule_svg(source, name)
         except Exception as exc:
             self.charge_status.setText(f"Could not draw {name}: {exc}")
@@ -271,7 +271,7 @@ class OpenFESeptopWorkflowPage(QTabWidget):
         if not src or not Path(src).expanduser().is_file():
             return
         try:
-            from chemflow.fe.openfe.utils.charge_report import formal_charges, partial_charge_sums
+            from alchemforge.openfe.utils.charge_report import formal_charges, partial_charge_sums
             before = formal_charges(src)
             charged = self.charged_out.text()
             after = (partial_charge_sums(charged)
@@ -349,7 +349,7 @@ class OpenFESeptopWorkflowPage(QTabWidget):
         bundle = self.network_graphml.text().strip()
         bundle = str(Path(bundle).parent) if bundle else self._json_dir()
         try:
-            from chemflow.fe.openfe.utils.network_view import render_network_html
+            from alchemforge.openfe.utils.network_view import render_network_html
             html = render_network_html(bundle)
         except Exception as exc:
             self.network_note.setText(f"Could not draw network: {exc}")
@@ -918,7 +918,7 @@ class OpenFESeptopWorkflowPage(QTabWidget):
         # repoint the config at the copies, and set json_dir/result_dir to the job
         # dir. Inputs are optional here so a partially-filled form can still save.
         try:
-            from chemflow.fe.openfe.workflow_defaults import prepare_project
+            from alchemforge.openfe.workflow_defaults import prepare_project
             prepare_project(
                 conf,
                 default_jobname=self.jobname.text().strip() or "septop",
@@ -969,7 +969,7 @@ class OpenFESeptopWorkflowPage(QTabWidget):
         # Use the same absolute job-dir paths _write_config staged, so the script's
         # JSON_DIR / OUT_ROOT resolve correctly no matter where sbatch is launched.
         conf["workdir"] = str(Path(self._workdir()).expanduser().resolve())
-        from chemflow.fe.openfe.workflow_defaults import resolve_layout
+        from alchemforge.openfe.workflow_defaults import resolve_layout
         layout = resolve_layout(conf, default_jobname=self.jobname.text().strip() or "septop")
         conf["json_dir"] = str(layout["json"])
         conf["result_dir"] = str(layout["results"])

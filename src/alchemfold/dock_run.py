@@ -38,8 +38,9 @@ def _run_one(engine, conf, workdir: Path, *, dry_run: bool) -> int:
     inputs, out_dir = engine.write_inputs(conf, workdir)
     from alchemfold._exec import wrap_srun
 
-    # DiffDock is single-GPU and not Lightning-DDP: never srun-wrap it per device.
-    devices = 1 if str(getattr(conf, "engine", "")) == "diffdock" else int(getattr(conf, "devices", 1) or 1)
+    # DiffDock and GNINA are single-process, not Lightning-DDP: never srun-wrap per device.
+    devices = 1 if str(getattr(conf, "engine", "")) in ("diffdock", "gnina") \
+        else int(getattr(conf, "devices", 1) or 1)
     for w in (engine.preflight(conf) if hasattr(engine, "preflight") else []):
         print(f"WARNING (first-run start-up): {w}", flush=True)
     command = wrap_srun(resolve_command(engine.build_command(conf, inputs, out_dir),
@@ -55,12 +56,22 @@ def _run_one(engine, conf, workdir: Path, *, dry_run: bool) -> int:
     for label, path in inputs.items():
         print(f"  {label}: {path}")
     print(f"Running: {' '.join(shlex.quote(p) for p in command)}")
-    result = subprocess.run(command, check=False, env=env, cwd=cwd)
-    if result.returncode == 0:
+    captured = None
+    if hasattr(engine, "run_capture"):
+        # GNINA --score_only reports its scores on the console only; keep a copy for the CSV.
+        returncode, captured = engine.run_capture(
+            command, env=env, cwd=cwd, log_path=Path(out_dir) / "gnina_stdout.log",
+            total=engine.count_ligands(inputs.get("ligands")))
+    else:
+        returncode = subprocess.run(command, check=False, env=env, cwd=cwd).returncode
+    if returncode == 0:
         print(f"  -> predictions in: {out_dir}")
         if hasattr(engine, "post_run"):
-            engine.post_run(conf, out_dir)
-    return result.returncode
+            if captured is not None:
+                engine.post_run(conf, out_dir, stdout=captured, ligands=inputs.get("ligands"))
+            else:
+                engine.post_run(conf, out_dir)
+    return returncode
 
 
 def run_from_config(config_path, *, dry_run: bool = False) -> int:
@@ -91,6 +102,11 @@ def run_from_config(config_path, *, dry_run: bool = False) -> int:
             from alchemfold.diffdock.batch import run_library as run_diffdock_library
 
             return run_diffdock_library(conf, library, dry_run=dry_run)
+        if str(conf.engine) == "gnina":
+            # Batched: GNINA docks a whole multi-molecule SDF in one process.
+            from alchemfold.gnina.batch import run_library as run_gnina_library
+
+            return run_gnina_library(conf, library, dry_run=dry_run)
         print(f"Engine: {conf.engine}; screening {len(library)} ligand(s) from {ligand_file}")
         worst = 0
         for i, lig in enumerate(library, start=1):
@@ -124,7 +140,7 @@ def run_from_config(config_path, *, dry_run: bool = False) -> int:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="AlchemFold docking (multi-engine co-folding: Boltz-2, Chai-1, DiffDock).",
+        description="AlchemFold docking (multi-engine: Boltz-2, Chai-1, DiffDock-L, GNINA).",
     )
     parser.add_argument("--config", required=True, help="Docking YAML configuration")
     parser.add_argument("--dry-run", action="store_true",

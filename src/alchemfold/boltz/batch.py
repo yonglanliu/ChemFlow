@@ -87,7 +87,26 @@ def _share_msa(conf, first: dict, chain_id: str, workdir: Path) -> None:
     cmd = _resolved(build_command(seed_conf, seed_in / f"{first['id']}.yaml", seed_out), 1,
                     seed_conf)
     print("Computing shared protein MSA once ...")
-    subprocess.run(cmd, check=False)
+    # This run exists only to make Boltz write the MSA. The MSA is saved during input
+    # preprocessing, BEFORE "Running structure prediction" — so stop right there. That
+    # skips loading the model for nothing and avoids the (harmless but noisy) SVD crash
+    # of the 1-step throwaway prediction. Everything is kept in msa_seed.log.
+    seed_log = workdir / "msa_seed.log"
+    with seed_log.open("w", encoding="utf-8") as log_fh:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace")
+        for line in proc.stdout:
+            log_fh.write(line)
+            if "Running structure prediction" in line:
+                print("  (shared MSA written; skipping the throwaway prediction)", flush=True)
+                proc.terminate()
+                break
+            print(line, end="", flush=True)
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
     csvs = sorted(seed_out.glob("**/msa/*.csv"),
                   key=lambda p: int(re.search(r"_(\d+)\.csv$", p.name).group(1))
@@ -98,7 +117,7 @@ def _share_msa(conf, first: dict, chain_id: str, workdir: Path) -> None:
             seqs.append(str(p.sequence))
     if len(csvs) != len(seqs):
         print(f"  (could not locate shared MSA: found {len(csvs)} for {len(seqs)} "
-              "unique sequence(s); falling back to the MSA server per ligand)")
+              f"unique sequence(s); falling back to the MSA server per ligand; see {seed_log})")
         return
     msa_dir = workdir / "msa"
     msa_dir.mkdir(exist_ok=True)
@@ -187,6 +206,26 @@ def run_library(conf, library: list[dict], *, dry_run: bool = False) -> int:
         return 0
 
     chain_id = _screen_chain_id(conf)
+    if not dry_run and str(getattr(conf, "accelerator", "gpu")) == "gpu":
+        # Fail fast on a GPU the engine's PyTorch has no kernels for (e.g. P100 / V100):
+        # otherwise Boltz dies deep inside CUDA with "no kernel image is available".
+        import os
+
+        try:
+            from hpc.gpu import unsupported_gpus
+
+            bad = unsupported_gpus()
+        except Exception:
+            bad = []
+        if bad and not os.environ.get("CHEMFLOW_SKIP_GPU_CHECK"):
+            names = ", ".join(f"{n} (CC {c:g})" for n, c in bad)
+            print(f"ERROR: this node's GPU is not supported by the Boltz-2 environment's "
+                  f"PyTorch (needs compute capability >= 7.5): {names}.\n"
+                  "Request a newer GPU type — a100, l40 or gpuh200 (desktop: Run settings -> "
+                  "GPU; HPC presets: docking-2gpu / docking-4gpu use a100) — then Stage and "
+                  "submit again. Set CHEMFLOW_SKIP_GPU_CHECK=1 to try anyway.",
+                  file=sys.stderr, flush=True)
+            return 1
     if not dry_run:
         _share_msa(conf, todo[0], chain_id, workdir)
     for lig in todo:
@@ -205,13 +244,32 @@ def run_library(conf, library: list[dict], *, dry_run: bool = False) -> int:
           f"affinity={bool(getattr(conf, 'predict_affinity', False))}, "
           f"devices={getattr(conf, 'devices', 1)})")
     print(f"Running: {' '.join(shlex.quote(c) for c in cmd)}")
+    try:
+        from hpc.gpu import gpu_used_summary
+
+        gpu_line = gpu_used_summary(conf)
+    except Exception:
+        gpu_line = ""
+    if gpu_line:
+        print(gpu_line, flush=True)
     t0 = time.time()
-    rc = subprocess.run(cmd, check=False).returncode
+    log_path = workdir / "boltz_run.log"
+    tail: list[str] = []
+    with log_path.open("w", encoding="utf-8") as log_fh:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace")
+        for line in proc.stdout:  # tee: live console + persistent log
+            print(line, end="", flush=True)
+            log_fh.write(line)
+            tail.append(line)
+            del tail[:-400]
+        rc = proc.wait()
     elapsed = time.time() - t0
     n_gpu = max(1, int(getattr(conf, "devices", 1) or 1))
     print(f"Boltz finished in {elapsed / 60:.1f} min: "
           f"{elapsed / max(1, len(todo)):.1f} s per ligand (wall), "
-          f"{elapsed * n_gpu / 3600:.2f} GPU-hours used")
+          f"{elapsed * n_gpu / 3600:.2f} GPU-hours used"
+          + (f" ({gpu_line.removeprefix('GPU used: ').split(' [')[0]})" if gpu_line else ""))
 
     rows = list(done.values())
     n_ok = n_fail = 0
@@ -238,7 +296,69 @@ def run_library(conf, library: list[dict], *, dry_run: bool = False) -> int:
           f"({len(rows)}/{len(library)} compounds total). "
           f"Results: {results_csv}; poses: {poses_dir}")
 
+    if n_fail:
+        bad = [r for r in rows if r.get("status") != "ok"]
+        print(f"\n{n_fail} ligand(s) failed (boltz exit code {rc}). Failed: "
+              f"{', '.join(str(r['ligand_id']) for r in bad[:10])}"
+              f"{' ...' if len(bad) > 10 else ''}")
+        keys = ("error", "failed", "traceback", "exception", "skipping", "no valid",
+                "invalid", "cuda out of memory", "killed", "could not", "unknown")
+        tb = [i for i, l in enumerate(tail) if "Traceback (most recent call last)" in l]
+        hits = []
+        if tb:
+            block = [l.rstrip() for l in tail[tb[-1]:]]
+            # The exception message is the first unindented line after the frames.
+            exc = next((i for i, l in enumerate(block[1:], 1)
+                        if l and not l[0].isspace() and not l.startswith("Traceback")), None)
+            if exc is None:
+                hits = block[-12:]
+            else:
+                frames = block[1:exc]
+                hits = [block[0]]
+                if len(frames) > 8:
+                    hits.append(f"  ... ({len(frames) - 8} earlier traceback lines hidden)")
+                hits += frames[-8:]
+                hits += [l for l in block[exc:exc + 2] if l]   # error line + its hint line
+        if not hits:
+            hits = [l.rstrip() for l in tail if any(k in l.lower() for k in keys)
+                    and "tensorboard" not in l.lower()][-15:]
+        if hits:
+            print("Suspicious Boltz output lines:")
+            for l in hits:
+                print(f"  | {l}")
+        else:
+            print("No error lines in Boltz output - it likely skipped the input silently "
+                  "(bad SMILES / unparsable YAML / pocket constraint / template).")
+        print(f"Full Boltz log: {log_path}\nKept for debugging (failed ligands only): "
+              f"{inputs_dir} and {raw}")
+
     if not getattr(conf, "keep_raw", False):
-        shutil.rmtree(raw, ignore_errors=True)
-        shutil.rmtree(inputs_dir, ignore_errors=True)
+        if not n_fail:
+            # Everything succeeded: the per-ligand YAMLs and Boltz's raw folders are no
+            # longer needed (poses + results.csv hold the outcome).
+            shutil.rmtree(raw, ignore_errors=True)
+            shutil.rmtree(inputs_dir, ignore_errors=True)
+        else:
+            # Some failed: delete the intermediates of the ligands that SUCCEEDED only, so a
+            # 10,000-ligand run with a few failures doesn't leave 10,000 YAMLs behind; the
+            # failed ligands keep their input + raw files for debugging.
+            ok_ids = [r["ligand_id"] for r in rows
+                      if r.get("status") == "ok" and r["ligand_id"] in {l["id"] for l in todo}]
+            _clean_finished(ok_ids, inputs_dir, raw)
+            print(f"Cleaned intermediates of {len(ok_ids)} finished ligand(s); "
+                  f"kept those of {n_fail} failed one(s).")
     return rc if rc != 0 else (1 if n_fail and not n_ok else 0)
+
+
+def _clean_finished(ligand_ids, inputs_dir: Path, raw: Path) -> None:
+    """Remove the per-ligand input YAML and Boltz raw files of finished ligands."""
+    for lid in ligand_ids:
+        (inputs_dir / f"{lid}.yaml").unlink(missing_ok=True)
+        for d in raw.glob(f"**/predictions/{lid}"):
+            shutil.rmtree(d, ignore_errors=True)
+        for pattern in (f"**/processed/**/{lid}.*", f"**/processed/**/{lid}_*"):
+            for p in raw.glob(pattern):
+                try:
+                    p.unlink() if p.is_file() else shutil.rmtree(p, ignore_errors=True)
+                except OSError:
+                    pass

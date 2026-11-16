@@ -151,6 +151,22 @@ def _recorded_diffdock() -> dict[str, str]:
     return out
 
 
+def _recorded_gnina() -> dict[str, str]:
+    """``dir``/``binary``/``edition``/``python`` written by ``chemflow gnina-env install``."""
+    import re
+
+    out: dict[str, str] = {}
+    try:
+        text = (Path.home() / ".config" / "chemflow" / "gnina.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        m = re.match(r'\s*(dir|binary|edition|python)\s*:\s*"?([^"#]+?)"?\s*(#.*)?$', line)
+        if m:
+            out[m.group(1)] = m.group(2).strip()
+    return out
+
+
 def apply_env(config: dict | None = None, environ: dict | None = None) -> dict[str, str]:
     """Export the config's tool links as env vars (shell values take precedence).
 

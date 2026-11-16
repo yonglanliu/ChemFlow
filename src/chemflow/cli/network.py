@@ -18,7 +18,7 @@ from pathlib import Path
 
 
 def _list(args: argparse.Namespace) -> int:
-    from chemflow.fe.openfe.utils.network_edit import read_network_edges
+    from alchemforge.openfe.utils.network_edit import read_network_edges
 
     edges = read_network_edges(args.directory)
     print(f"{len(edges)} edges in {args.directory}:")
@@ -28,7 +28,7 @@ def _list(args: argparse.Namespace) -> int:
 
 
 def _plan(args: argparse.Namespace) -> int:
-    from chemflow.fe.openfe.utils.network_edit import plan_network
+    from alchemforge.openfe.utils.network_edit import plan_network
 
     n = plan_network(args.ligands, args.out, mapper=args.mapper, planner=args.planner,
                      max3d=args.max3d, element_change=args.element_change)
@@ -38,7 +38,7 @@ def _plan(args: argparse.Namespace) -> int:
 
 
 def _add(args: argparse.Namespace) -> int:
-    from chemflow.fe.gromacs.rbfe.mapping import add_network_edge
+    from alchemforge.gromacs.rbfe.mapping import add_network_edge
 
     directory = Path(args.directory).expanduser().resolve()
     if args.ligand_sdf:
@@ -55,7 +55,7 @@ def _add(args: argparse.Namespace) -> int:
 
 
 def _remove(args: argparse.Namespace) -> int:
-    from chemflow.fe.openfe.utils.network_edit import drop_edges
+    from alchemforge.openfe.utils.network_edit import drop_edges
 
     pairs = []
     for spec in args.drop:

@@ -368,7 +368,7 @@ class GromacsRbfePage(QTabWidget):
             self.charge_status.setText(f"Ligand SDF not found: {src}")
             return
         try:
-            from chemflow.fe.openfe.utils.charge_report import formal_charges
+            from alchemforge.openfe.utils.charge_report import formal_charges
             before = formal_charges(src)
         except Exception as exc:
             self.charge_status.setText(f"Could not read ligands: {exc}")
@@ -411,7 +411,7 @@ class GromacsRbfePage(QTabWidget):
         if item is None or not src:
             return
         try:
-            from chemflow.fe.openfe.utils.charge_report import molecule_svg
+            from alchemforge.openfe.utils.charge_report import molecule_svg
             svg = molecule_svg(src, item.text())
         except Exception as exc:
             self.charge_status.setText(f"Could not draw {item.text()}: {exc}")
@@ -557,7 +557,7 @@ class GromacsRbfePage(QTabWidget):
     def _show_graph(self) -> None:
         directory = self.network_dir.text() or self._default_network_dir()
         try:
-            from chemflow.fe.openfe.utils.network_view import render_network_html
+            from alchemforge.openfe.utils.network_view import render_network_html
             html = render_network_html(directory)
         except Exception as exc:
             self.network_status.setText(f"Could not draw network: {exc}")
@@ -610,7 +610,7 @@ class GromacsRbfePage(QTabWidget):
     def _on_edge_clicked(self, a: str, b: str) -> None:
         directory = self.network_dir.text() or self._default_network_dir()
         try:
-            from chemflow.fe.openfe.utils.network_view import render_atom_mapping_html
+            from alchemforge.openfe.utils.network_view import render_atom_mapping_html
             html = render_atom_mapping_html(directory, a, b)
         except Exception as exc:
             self.network_status.setText(f"Mapping unavailable for {a}–{b}: {exc}")
@@ -900,7 +900,7 @@ class GromacsRbfePage(QTabWidget):
             self.inventory_status.setText("Pick a Protein PDB first, then Scan loaded PDB.")
             return
         try:
-            from chemflow.fe.gromacs.pdb_components import classify_pdb_components
+            from alchemforge.gromacs.pdb_components import classify_pdb_components
             components = classify_pdb_components(Path(path))
         except Exception as exc:  # pragma: no cover - defensive
             self.inventory_status.setText(f"Could not scan PDB: {exc}")
@@ -941,7 +941,7 @@ class GromacsRbfePage(QTabWidget):
         self._update_charge_summary(components)
 
     def _update_charge_summary(self, components) -> None:
-        from chemflow.fe.gromacs.pdb_components import estimate_formal_charge
+        from alchemforge.gromacs.pdb_components import estimate_formal_charge
         est = estimate_formal_charge(components)
         sign = "+" if est.total > 0 else ""
         parts = [f"Estimated system formal charge: {sign}{est.total} e"]
@@ -1092,7 +1092,7 @@ class GromacsRbfePage(QTabWidget):
             self.status.setText("Pick a protein PDB first, then Detect from PDB.")
             return
         try:
-            from chemflow.fe.gromacs.membrane import count_lipid_molecules_pdb
+            from alchemforge.gromacs.membrane import count_lipid_molecules_pdb
             lipids = count_lipid_molecules_pdb(Path(path))
         except Exception as exc:  # pragma: no cover - defensive
             self.status.setText(f"Could not scan PDB: {exc}")

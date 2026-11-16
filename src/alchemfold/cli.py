@@ -153,6 +153,120 @@ def _dock_run(args: argparse.Namespace) -> int:
 _ENGINE_EXECUTABLES = {"boltz": "boltz", "chai": "chai-lab"}
 
 
+def _add_gnina_arguments(parser) -> None:
+    """GNINA options shared by ``dock generate`` and ``screen generate``.
+
+    Everything here maps 1:1 onto a ``gnina_*`` config key, so the generated YAML stays
+    the single source of truth and the flags are just a convenience. Options GNINA has
+    but ChemFlow does not model are reachable through ``--gnina-extra-args``.
+    """
+    group = parser.add_argument_group(
+        "GNINA (engine: gnina)",
+        "CNN-scored docking inside a box. Needs --receptor-pdb and a box: "
+        "--gnina-autobox-ligand, --gnina-center/--gnina-size, a --pocket block, "
+        "or --gnina-whole-receptor.")
+    group.add_argument("--gnina-mode", choices=["dock", "minimize", "score"], default="dock",
+                       help="dock = search in the box; minimize/score = RESCORE existing "
+                            "poses (cheap CNN rescoring of Boltz/Chai/DiffDock output)")
+    group.add_argument("--gnina-input-poses", default=None,
+                       help="3D pose file to rescore (modes minimize/score) — the "
+                            "'pv' shape: this plus --receptor-pdb")
+    group.add_argument("--gnina-complex", default=None, metavar="PDB",
+                       help="Rescore from ONE receptor+ligand complex PDB; needs "
+                            "--gnina-ligand-resname. ChemFlow splits it into a receptor "
+                            "and a ligand for you")
+    group.add_argument("--gnina-ligand-resname", default=None, metavar="RES",
+                       help="Residue name of the ligand inside --gnina-complex "
+                            "(e.g. LIG, 8HW)")
+    group.add_argument("--gnina-ligand-chain", default=None, metavar="CHAIN",
+                       help="Chain of that ligand, when the resname occurs more than once")
+    group.add_argument("--gnina-ligand-template", default=None, metavar="SMILES",
+                       help="SMILES of the ligand, used to restore the bond orders a PDB "
+                            "cannot store (recommended: they feed GNINA's atom typing)")
+    group.add_argument("--gnina-keep-waters", action="store_true",
+                       help="Keep HOH in the receptor when splitting a complex")
+    group.add_argument("--gnina-autobox-ligand", default=None,
+                       help="Reference/crystal ligand file defining the binding box")
+    group.add_argument("--gnina-autobox-add", type=float, default=None,
+                       help="Padding in Angstrom around the reference ligand (default 4)")
+    group.add_argument("--gnina-center", default=None, metavar="X,Y,Z",
+                       help="Explicit box centre, e.g. 12.5,-3.0,20.1")
+    group.add_argument("--gnina-size", default=None, metavar="X,Y,Z",
+                       help="Explicit box size in Angstrom (one number = a cube)")
+    group.add_argument("--gnina-whole-receptor", action="store_true",
+                       help="Blind docking over the entire receptor (slow, less accurate)")
+    group.add_argument("--gnina-exhaustiveness", type=int, default=None,
+                       help="Monte-Carlo chains (default 8; 16-32 is more thorough)")
+    group.add_argument("--gnina-num-modes", type=int, default=None,
+                       help="Poses reported per ligand (default 9)")
+    group.add_argument("--gnina-scoring",
+                       choices=["default", "vina", "vinardo", "ad4_scoring", "dkoes_scoring"],
+                       default=None, help="Empirical scoring function driving the search")
+    group.add_argument("--gnina-cnn-scoring",
+                       choices=["none", "rescore", "refinement", "metrorescore",
+                                "metrorefine", "all"],
+                       default=None,
+                       help="Where the CNN is used: none (fastest) | rescore (default) | "
+                            "refinement (~10x slower) | all (~1000x, not recommended)")
+    group.add_argument("--gnina-cnn", default=None,
+                       help="Built-in CNN model/ensemble, e.g. fast (big screens) or "
+                            "default1.0 (the GNINA 1.0 ensemble)")
+    group.add_argument("--gnina-pose-sort-order",
+                       choices=["CNNscore", "CNNaffinity", "Energy"], default=None,
+                       help="Orders the pose pool before the redundancy filter and the "
+                            "num_modes cutoff. CNNaffinity ranks compounds best")
+    group.add_argument("--gnina-cpu", type=int, default=None, help="CPU threads for the search")
+    group.add_argument("--gnina-no-gpu", action="store_true",
+                       help="Force CPU (pair with --gnina-cnn-scoring none for big screens)")
+    group.add_argument("--gnina-binary", default=None,
+                       help="Path to the gnina wrapper (auto-detected from "
+                            "`chemflow gnina-env install`)")
+    group.add_argument("--gnina-extra-args", default=None,
+                       help="Extra GNINA flags appended verbatim")
+
+
+def _xyz(value, flag: str):
+    """Parse ``"x,y,z"`` (or a single number) into a tuple, or return None."""
+    if value in (None, ""):
+        return None
+    parts = [p for p in str(value).replace(" ", ",").split(",") if p]
+    try:
+        numbers = [float(p) for p in parts]
+    except ValueError:
+        raise SystemExit(f"{flag}: expected numbers, got {value!r}") from None
+    if len(numbers) == 1:
+        return (numbers[0], numbers[0], numbers[0])
+    if len(numbers) != 3:
+        raise SystemExit(f"{flag}: expected X,Y,Z (or one number), got {value!r}")
+    return tuple(numbers)
+
+
+def _gnina_yaml_kwargs(args) -> dict:
+    """Map the ``--gnina-*`` flags onto :func:`default_yaml_text` keyword arguments."""
+    if getattr(args, "engine", "") != "gnina":
+        return {}
+    return {
+        "gnina_mode": getattr(args, "gnina_mode", "dock"),
+        "gnina_input_poses": getattr(args, "gnina_input_poses", None),
+        "gnina_complex_pdb": getattr(args, "gnina_complex", None),
+        "gnina_ligand_resname": getattr(args, "gnina_ligand_resname", None),
+        "gnina_ligand_chain": getattr(args, "gnina_ligand_chain", None),
+        "gnina_ligand_template_smiles": getattr(args, "gnina_ligand_template", None),
+        "gnina_keep_waters": bool(getattr(args, "gnina_keep_waters", False)),
+        "gnina_exhaustiveness": getattr(args, "gnina_exhaustiveness", None),
+        "gnina_num_modes": getattr(args, "gnina_num_modes", None),
+        "gnina_cnn_scoring": getattr(args, "gnina_cnn_scoring", None),
+        "gnina_cnn": getattr(args, "gnina_cnn", None),
+        "gnina_scoring": getattr(args, "gnina_scoring", None),
+        "gnina_autobox_ligand": getattr(args, "gnina_autobox_ligand", None),
+        "gnina_autobox_add": getattr(args, "gnina_autobox_add", None),
+        "gnina_pose_sort_order": getattr(args, "gnina_pose_sort_order", None),
+        "gnina_whole_receptor": bool(getattr(args, "gnina_whole_receptor", False)),
+        "gnina_no_gpu": bool(getattr(args, "gnina_no_gpu", False)),
+        "gnina_binary": getattr(args, "gnina_binary", None),
+    }
+
+
 def _apply_copies(proteins, copies: int, first_id: str = "A"):
     """Repeat a single protein record N times as chains A, B, C ...
 
@@ -207,6 +321,48 @@ def _resolve_engine_command(args, engine: str) -> str | None:
     return None
 
 
+def _sequence_from_pdb(args: argparse.Namespace, proteins):
+    """Fill the protein sequence from --sequence-pdb / --sequence-from-template.
+
+    Only when no sequence was given otherwise. Returns ``(proteins, rc)``: ``rc`` is a
+    non-zero exit code on error (already printed), else 0/None.
+    """
+    seq_pdb = getattr(args, "sequence_pdb", None)
+    if not ((seq_pdb or getattr(args, "sequence_from_template", False))
+            and proteins is None and not args.sequence):
+        return proteins, 0
+    from alchemfold.boltz.template_prep import extract_sequence
+
+    tpl = getattr(args, "template", None)
+    tpl = [tpl] if isinstance(tpl, (str, Path)) else list(tpl or [])
+    src_pdb = seq_pdb or (tpl[0] if tpl else None)
+    if not src_pdb:
+        print("--sequence-from-template needs --template <pdb/cif>", file=sys.stderr)
+        return proteins, 1
+    if seq_pdb:
+        chains = getattr(args, "sequence_pdb_chains", None)
+    else:
+        chains = getattr(args, "template_keep_chains", None)
+        if args.engine != "boltz":
+            print("--sequence-from-template needs engine boltz (templates are Boltz-2 "
+                  "only); use --sequence-pdb instead", file=sys.stderr)
+            return proteins, 1
+    try:
+        seqs = extract_sequence(Path(src_pdb).expanduser(), chains)
+    except Exception as exc:
+        print(f"cannot read sequence from {src_pdb}: {exc}", file=sys.stderr)
+        return proteins, 1
+    ids = [getattr(args, "protein_id", "A")] if len(seqs) == 1 else [
+        chr(ord("A") + i) for i in range(len(seqs))]
+    proteins = list(zip(ids, seqs.values()))
+    print("Sequence taken from " + Path(src_pdb).name + ": "
+          + ", ".join(f"chain {i} = file chain {c} ({len(s)} res)"
+                      for (i, s), c in zip(proteins, seqs)))
+    if len(proteins) == 1:
+        args.sequence = proteins[0][1]
+    return proteins, 0
+
+
 def _dock_generate(args: argparse.Namespace) -> int:
     from alchemfold.dock_config import (
         _parse_constraints,
@@ -233,6 +389,10 @@ def _dock_generate(args: argparse.Namespace) -> int:
         elif len(parsed) == 1:
             args.sequence = parsed[0][1]  # cleaned single sequence (drop header/wrapping)
 
+    proteins, rc = _sequence_from_pdb(args, proteins)
+    if rc:
+        return rc
+
     if getattr(args, "copies", 1) and int(getattr(args, "copies", 1)) > 1:
         if proteins is None and args.sequence:
             proteins = [(args.protein_id, args.sequence)]
@@ -244,6 +404,7 @@ def _dock_generate(args: argparse.Namespace) -> int:
         template_chains=getattr(args, "template_ids", None),
         force=bool(getattr(args, "template_force", False)),
         threshold=getattr(args, "template_threshold", None),
+        keep_chains=getattr(args, "template_keep_chains", None),
     )
     if templates:
         if args.engine != "boltz":
@@ -280,6 +441,49 @@ def _dock_generate(args: argparse.Namespace) -> int:
                  f"{contacts} contact restraint(s)" if contacts else ""]
         print("Constraints: " + ", ".join(p for p in parts if p))
 
+    library = getattr(args, "library", None)
+    if library:
+        # Ligands from an established catalog: sample N of them into a .smi next to the
+        # config and dock that file (the catalogs are far too big to dock whole).
+        from alchemfold.dock_config import _sanitize_id, _split_smiles_line
+        from alchemfold.screen import _sample_stream
+        from alchemfold.screen_config import find_library_files
+
+        n_lig = int(getattr(args, "max_ligands", 0) or 0)
+        if n_lig <= 0:
+            print("--library needs --max-ligands N (> 0): the catalogs are huge, so a subset "
+                  "is sampled", file=sys.stderr)
+            return 1
+        files = find_library_files(library)
+        if not files:
+            print(f"No files found for library '{library}' under screen_db/ "
+                  "(set CHEMFLOW_SCREEN_DB or place the catalog there)", file=sys.stderr)
+            return 1
+        mode = getattr(args, "sample", "head") or "head"
+        print(f"Sampling {n_lig} ligand(s) ({mode}) from {library} ({len(files)} file(s)) ...")
+        picked = _sample_stream(files, n_lig, mode, int(getattr(args, "sample_seed", 1)))
+        if args.output:
+            lib_out = Path(args.output)
+        elif args.jobname:
+            lib_out = Path(args.jobname) / "docking.yaml"
+        else:
+            lib_out = Path("docking.yaml")
+        lib_out = lib_out.expanduser()
+        lib_out.parent.mkdir(parents=True, exist_ok=True)
+        lig_path = lib_out.parent / f"ligands_{library}.smi"
+        rows = []
+        for k, (f, line) in enumerate(picked, start=1):
+            cx = str(f).lower().replace(".bz2", "").replace(".gz", "").endswith(".cxsmiles")
+            smi, name = _split_smiles_line(line, cx)
+            if smi:
+                rows.append(f"{smi}\t{_sanitize_id(name, f'lig{k}')}")
+        if not rows:
+            print(f"Could not read any ligands from {library}", file=sys.stderr)
+            return 1
+        lig_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        print(f"Wrote {len(rows)} ligand(s): {lig_path}")
+        args.ligand_file = str(lig_path)
+
     text = default_yaml_text(
         engine=args.engine,
         protein_id=args.protein_id,
@@ -314,6 +518,7 @@ def _dock_generate(args: argparse.Namespace) -> int:
         diffdock_batch_size=args.diffdock_batch_size if args.engine == "diffdock" else None,
         templates=templates,
         constraints=constraints,
+        **_gnina_yaml_kwargs(args),
     )
     if args.output:
         output = Path(args.output)
@@ -351,6 +556,45 @@ def _screen_generate(args: argparse.Namespace) -> int:
             args.sequence = parsed[0][1]
 
     # SLURM resources: screening preset (env/hpc.yaml `screening:`) then CLI overrides.
+    proteins, rc = _sequence_from_pdb(args, proteins)
+    if rc:
+        return rc
+
+    # Receptor steering applied to every shard (Boltz-2 template / constraints; pocket).
+    from alchemfold.dock_config import _parse_constraints, _parse_templates
+
+    templates = _parse_templates(
+        getattr(args, "template", None),
+        chains=getattr(args, "template_chains", None),
+        template_chains=getattr(args, "template_ids", None),
+        force=bool(getattr(args, "template_force", False)),
+        threshold=getattr(args, "template_threshold", None),
+        keep_chains=getattr(args, "template_keep_chains", None),
+    )
+    if templates:
+        if args.engine != "boltz":
+            print(f"--template is a Boltz-2 feature; engine '{args.engine}' does not "
+                  "support structural templates", file=sys.stderr)
+            return 1
+        missing = [t["cif"] for t in templates if not Path(t["cif"]).is_file()]
+        if missing:
+            print("template file(s) not found: " + ", ".join(missing), file=sys.stderr)
+            return 1
+    try:
+        constraints = _parse_constraints(
+            bonds=getattr(args, "bond", None),
+            contacts=getattr(args, "contact", None),
+            contact_max_distance=getattr(args, "contact_max_distance", 5.0),
+            contact_force=bool(getattr(args, "contact_force", False)),
+            default_chain="A",
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if constraints and args.engine != "boltz":
+        print(f"--bond/--contact are Boltz-2 features; engine '{args.engine}' does not "
+              "support them", file=sys.stderr)
+        return 1
     from alchemfold import hpc_config
 
     preset_name = args.hpc_preset or hpc_config.default_preset("screening")
@@ -401,6 +645,15 @@ def _screen_generate(args: argparse.Namespace) -> int:
         diffdock_steps=args.diffdock_steps,
         diffdock_trajectory=bool(args.diffdock_trajectory),
         diffdock_batch_size=args.diffdock_batch_size,
+        **_gnina_yaml_kwargs(args),
+        templates=templates,
+        constraints=constraints,
+        pocket_contacts=getattr(args, "pocket_contacts", None),
+        pocket_max_distance=getattr(args, "pocket_max_distance", 6.0),
+        pocket_force=bool(getattr(args, "pocket_force", False)),
+        diffusion_samples=getattr(args, "diffusion_samples", None) or 1,
+        recycling_steps=getattr(args, "recycling_steps", None) or 3,
+        sampling_steps=getattr(args, "sampling_steps", None) or 200,
     )
     print(f"SLURM preset {preset_name}: {n_shards or 'size-based'} shard(s) x "
           f"{slurm['gpus_per_task']} GPU(s)"
@@ -444,6 +697,21 @@ def _trajectory_fix(args: argparse.Namespace) -> int:
     print(f"Wrote {dst}: {info['frames_out']} frame(s) (from {info['frames_in']}), "
           f"{info['dropped_hydrogens']} frozen hydrogen(s) removed, "
           f"{'frames reordered to random start -> final pose' if info['reordered'] else 'frame order unchanged'}")
+    return 0
+
+
+def _template_prep(args: argparse.Namespace) -> int:
+    from alchemfold.boltz.template_prep import extract_sequence, pdb_to_template_cif
+
+    src = args.structure.expanduser()
+    if not args.output and not args.sequence:
+        args.sequence = True
+    if args.sequence:
+        for chain, seq in extract_sequence(src, args.chains).items():
+            print(f">{chain}|{len(seq)} residues\n{seq}")
+    if args.output:
+        sizes = pdb_to_template_cif(src, args.output.expanduser(), args.chains)
+        print(f"Wrote {args.output}: " + ", ".join(f"chain {c} {n} res" for c, n in sizes.items()))
     return 0
 
 
@@ -520,8 +788,9 @@ def build_parser() -> argparse.ArgumentParser:
     dgen = dock_commands.add_parser(
         "generate", help="Write a commented docking config for a chosen engine"
     )
-    dgen.add_argument("--engine", choices=["boltz", "chai", "diffdock"], default="boltz",
-                      help="Co-folding / docking model (default: boltz)")
+    dgen.add_argument("--engine", choices=["boltz", "chai", "diffdock", "gnina"],
+                      default="boltz",
+                      help="Docking / co-folding engine (default: boltz)")
     dgen.add_argument("-o", "--output", type=Path,
                       help="Output YAML path (default: docking.yaml)")
     dgen.add_argument("--copies", type=int, default=1,
@@ -534,7 +803,7 @@ def build_parser() -> argparse.ArgumentParser:
                            "<jobname>/docking.yaml)")
     dgen.add_argument("--ligand-id", default="L", help="Ligand chain id")
     dgen.add_argument("--receptor-pdb", default=None,
-                      help="Receptor structure (PDB) — required for engine diffdock")
+                      help="Receptor structure (PDB) — required for engines diffdock and gnina")
     dgen.add_argument("--diffdock-samples", type=int, default=None,
                       help="engine diffdock: poses sampled per ligand (default 10)")
     dgen.add_argument("--diffdock-steps", type=int, default=None,
@@ -545,11 +814,21 @@ def build_parser() -> argparse.ArgumentParser:
     dgen.add_argument("--diffdock-trajectory", action="store_true",
                       help="engine diffdock: save the diffusion trajectory of every pose "
                            "(rank<k>_reverseprocess.pdb, multi-frame, ligand only)")
+    _add_gnina_arguments(dgen)
     dgen.add_argument("--sequence", default=None, help="Protein sequence to pre-fill")
     dgen.add_argument("--sequence-file", default=None,
                       help="FASTA/.fa file to read the protein sequence(s) from "
                            "(each record becomes a chain A, B, C, …; overrides --sequence)")
     dgen.add_argument("--smiles", default=None, help="Ligand SMILES to pre-fill")
+    dgen.add_argument("--library", choices=["enamine_real", "zinc20"], default=None,
+                      help="Sample ligands from an established catalog under screen_db/ "
+                           "(needs --max-ligands; written to ligands_<library>.smi and docked)")
+    dgen.add_argument("--max-ligands", type=int, default=0, metavar="N",
+                      help="With --library: how many ligands to sample")
+    dgen.add_argument("--sample", choices=["head", "random"], default="head",
+                      help="With --library: first N lines (instant) or a uniform random sample "
+                           "(decompresses the whole catalog: hours on Enamine REAL)")
+    dgen.add_argument("--sample-seed", type=int, default=1, help="Seed for --sample random")
     dgen.add_argument("--ligand-file", default=None,
                       help="Dock ligand(s) from a file instead of --smiles "
                            "(SMILES/.smi, .cxsmiles, CSV, or .sdf; plain or .bz2/.gz)")
@@ -591,6 +870,16 @@ def build_parser() -> argparse.ArgumentParser:
     dgen.add_argument("--template-chains", default=None, metavar="IDS",
                       help="Chains of THIS config to template, e.g. 'A,B,C,D' "
                            "(default: Boltz picks the best matches)")
+    dgen.add_argument("--sequence-pdb", default=None, metavar="PDB",
+                      help="Take the protein sequence from this PDB/CIF (works for any engine; "
+                           "used only when no --sequence/--sequence-file is given)")
+    dgen.add_argument("--sequence-pdb-chains", default=None, metavar="IDS",
+                      help="Protein chains of --sequence-pdb to use (default: all)")
+    dgen.add_argument("--sequence-from-template", action="store_true",
+                      help="Take the protein sequence from the first --template PDB/CIF "
+                           "(used only when no --sequence/--sequence-file is given)")
+    dgen.add_argument("--template-keep-chains", default=None, metavar="IDS",
+                      help="Protein chains of the template file to use (default: all)")
     dgen.add_argument("--template-ids", default=None, metavar="IDS",
                       help="Matching chain ids inside the template file, one per "
                            "--template-chains entry (default: best match)")
@@ -677,13 +966,14 @@ def build_parser() -> argparse.ArgumentParser:
     sgen = screen_commands.add_parser(
         "generate", help="Write a commented screening config for a chosen engine"
     )
-    sgen.add_argument("--engine", choices=["boltz", "chai", "diffdock"], default="boltz")
+    sgen.add_argument("--engine", choices=["boltz", "chai", "diffdock", "gnina"],
+                      default="boltz")
     sgen.add_argument("--library", choices=["zinc20", "enamine_real", "custom"], default="zinc20",
                       help="Source ligand catalog (default: zinc20). zinc20/enamine_real "
                            "use the files under screen_db/ unless --ligand-files is given; "
                            "custom needs --ligand-files")
     sgen.add_argument("--receptor-pdb", default=None,
-                      help="Receptor structure (PDB) — required for engine diffdock")
+                      help="Receptor structure (PDB) — required for engines diffdock and gnina")
     sgen.add_argument("--diffdock-samples", type=int, default=10,
                       help="engine diffdock: poses sampled per ligand (default 10)")
     sgen.add_argument("--diffdock-steps", type=int, default=20,
@@ -694,6 +984,7 @@ def build_parser() -> argparse.ArgumentParser:
     sgen.add_argument("--diffdock-trajectory", action="store_true",
                       help="engine diffdock: save each ligand's best-pose diffusion trajectory "
                            "(multi-frame PDB) to <job>/trajectories/<id>.pdb")
+    _add_gnina_arguments(sgen)
     sgen.add_argument("--jobname", default=None,
                       help="Job name: everything (split library, SLURM scripts, poses, "
                            "results, ranking) is written under <workdir>/<jobname>/")
@@ -745,6 +1036,29 @@ def build_parser() -> argparse.ArgumentParser:
                       help="Output YAML path (default: <jobname>/screen.yaml, or screen.yaml "
                            "without --jobname)")
     sgen.add_argument("--sequence", default=None, help="Receptor sequence to pre-fill")
+    # Receptor steering + model settings, applied to every shard of the screen.
+    sgen.add_argument("--sequence-pdb", default=None, metavar="PDB",
+                      help="Take the receptor sequence from this PDB/CIF")
+    sgen.add_argument("--sequence-pdb-chains", default=None, metavar="IDS",
+                      help="Protein chains of --sequence-pdb to use (default: all)")
+    sgen.add_argument("--template", action="append", default=None, metavar="CIF",
+                      help="Receptor template (Boltz-2 only; .cif or .pdb, converted for Boltz)")
+    sgen.add_argument("--template-chains", default=None, metavar="IDS")
+    sgen.add_argument("--template-keep-chains", default=None, metavar="IDS")
+    sgen.add_argument("--template-ids", default=None, metavar="IDS")
+    sgen.add_argument("--template-force", action="store_true")
+    sgen.add_argument("--template-threshold", type=float, default=None, metavar="ANGSTROM")
+    sgen.add_argument("--pocket-contacts", default=None, metavar="CHAIN:RES,...")
+    sgen.add_argument("--pocket-max-distance", type=float, default=6.0)
+    sgen.add_argument("--pocket-force", action="store_true")
+    sgen.add_argument("--contact", action="append", default=None, metavar="TOK,TOK[,DIST]")
+    sgen.add_argument("--contact-max-distance", type=float, default=5.0)
+    sgen.add_argument("--contact-force", action="store_true")
+    sgen.add_argument("--bond", action="append", default=None,
+                      metavar="CHAIN:RES:ATOM,CHAIN:RES:ATOM")
+    sgen.add_argument("--diffusion-samples", type=int, default=None)
+    sgen.add_argument("--recycling-steps", type=int, default=None)
+    sgen.add_argument("--sampling-steps", type=int, default=None)
     sgen.add_argument("--sequence-file", default=None,
                       help="FASTA/.fa file to read the receptor sequence(s) from "
                            "(each record becomes a chain A, B, C, …; overrides --sequence)")
@@ -789,6 +1103,18 @@ def build_parser() -> argparse.ArgumentParser:
     tfix.add_argument("-o", "--output", type=Path, default=None,
                       help="Output PDB (default: <name>_clean.pdb next to the input)")
     tfix.set_defaults(func=_trajectory_fix)
+
+    # --- Boltz template prep (PDB -> Boltz-safe CIF, sequence extraction) ---
+    tprep = commands.add_parser(
+        "template-prep",
+        help="Convert a PDB to a Boltz-safe template CIF and/or print its protein sequence(s)")
+    tprep.add_argument("structure", type=Path, help="template PDB or mmCIF")
+    tprep.add_argument("-o", "--output", type=Path, default=None,
+                       help="write the Boltz-safe template CIF here")
+    tprep.add_argument("--chains", default="", help="comma list of protein chains to keep (default: all)")
+    tprep.add_argument("--sequence", action="store_true",
+                       help="print FASTA of the protein chain sequence(s)")
+    tprep.set_defaults(func=_template_prep)
 
     # --- DiffDock batch docking (backend of the active-learning DiffDock gate) ---
     from alchemfold import dock_batch

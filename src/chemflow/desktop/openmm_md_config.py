@@ -3,7 +3,7 @@
 Builds the four YAML configs consumed by ``chemflow openmm modeling`` — soluble
 system build, membrane system build, membrane relaxation, and the MD run — by
 merging the desktop form's overrides over the engine defaults (imported from
-``chemflow.fe.openmm_modeling``) and emitting nested YAML. Also provides a simple
+``alchemforge.openmm_modeling``) and emitting nested YAML. Also provides a simple
 single-job SLURM script for running a step on a GPU node.
 
 No OpenMM / Qt imports, so it is fully testable.
@@ -14,14 +14,14 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from chemflow.fe.openmm_modeling.md_config import DEFAULTS as MD_DEFAULTS
-from chemflow.fe.openmm_modeling.membrane_build_config import DEFAULTS as MEMBRANE_DEFAULTS
-from chemflow.fe.openmm_modeling.membrane_relax_config import (
+from alchemforge.openmm_modeling.md_config import DEFAULTS as MD_DEFAULTS
+from alchemforge.openmm_modeling.membrane_build_config import DEFAULTS as MEMBRANE_DEFAULTS
+from alchemforge.openmm_modeling.membrane_relax_config import (
     DEFAULT_FORCEFIELDS,
     DEFAULTS as RELAX_DEFAULTS,
     SUPPORTED_PLATFORMS,
 )
-from chemflow.fe.openmm_modeling.soluble_build_config import DEFAULTS as SOLUBLE_DEFAULTS
+from alchemforge.openmm_modeling.soluble_build_config import DEFAULTS as SOLUBLE_DEFAULTS
 
 __all__ = [
     "SOLUBLE_DEFAULTS",

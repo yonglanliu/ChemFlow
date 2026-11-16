@@ -1,7 +1,7 @@
 """Qt-free config core for the OpenFE RBFE workflow page.
 
 Mirrors AlchemForge's OpenFE RBFE setup (the single YAML consumed by
-``chemflow.fe.openfe.rbfe.create_json``) so the ChemFlow desktop can present the
+``alchemforge.openfe.rbfe.create_json``) so the ChemFlow desktop can present the
 same five-step workflow — charge, network/mapping, system (soluble or
 membrane), FEP setup, job submission — and emit a faithful config plus an HPC
 submit script. No OpenMM / OpenFE / Qt imports, so it is fully testable.

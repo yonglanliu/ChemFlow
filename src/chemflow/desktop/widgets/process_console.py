@@ -81,7 +81,7 @@ class ProcessConsole(QWidget):
         """Run ``chemflow.cli.main`` through the free-energy (OpenFE) env.
 
         The OpenFE alchemical workflows (``chemflow openfe`` / ``chemflow network``)
-        were migrated into chemflow.fe.openfe but still need the OpenFE/RDKit/OpenMM
+        were migrated into alchemforge.openfe but still need the OpenFE/RDKit/OpenMM
         stack, which lives in the dedicated conda env — so run them through that
         interpreter, not the desktop's.
         """

@@ -1,7 +1,7 @@
 """`chemflow openfe` CLI — drive the OpenFE workflows from their native YAML.
 
 OpenFE rbfe/abfe/septop are configured by a single flat YAML consumed directly
-by ``chemflow.fe.openfe.<workflow>.create_json`` (the same file the desktop
+by ``alchemforge.openfe.<workflow>.create_json`` (the same file the desktop
 dialogs generate). This CLI is a thin, faithful wrapper around that path:
 
     chemflow openfe septop validate CONFIG.yaml   # check inputs + lambda lengths
@@ -9,7 +9,7 @@ dialogs generate). This CLI is a thin, faithful wrapper around that path:
     chemflow openfe septop run      CONFIG.yaml   # create_json, then execute them
 
 `rbfe` and `abfe` work the same way. `run` writes an execution config derived
-from the YAML's `json_dir`/`result_dir` and calls ``chemflow.fe.openfe.execute``.
+from the YAML's `json_dir`/`result_dir` and calls ``alchemforge.openfe.execute``.
 Use `--dry-run` to print the commands without running them.
 """
 
@@ -127,7 +127,7 @@ def _validate_conf(workflow: str, conf_path: Path) -> dict:
 
 
 def _create_json_cmd(workflow: str, conf_path: Path) -> list[str]:
-    module = f"chemflow.fe.openfe.{workflow}.create_json"
+    module = f"alchemforge.openfe.{workflow}.create_json"
     # -u: setup can take a long time (system preparation, charge assignment,
     # network planning) and prints progress throughout. Without unbuffered
     # output none of it reaches a batch job's log until the process exits.
@@ -165,7 +165,7 @@ def _execution_config(conf: dict, conf_path: Path) -> Path:
 
 
 def _execute_cmd(exec_path: Path) -> list[str]:
-    return [sys.executable, "-m", "chemflow.fe.openfe.execute", "--config", str(exec_path)]
+    return [sys.executable, "-m", "alchemforge.openfe.execute", "--config", str(exec_path)]
 
 
 def _run_cmd(command: list[str], *, dry_run: bool) -> int:
@@ -217,7 +217,7 @@ def _write_charge_settings(path: Path, method: str, backend: str, n_conformers) 
 def _report_net_charges(input_sdf: Path, output_sdf: Path) -> None:
     """Print a per-ligand before/after net-charge table (formal vs sum of partials)."""
     try:
-        from chemflow.fe.openfe.utils.charge_report import formal_charges, partial_charge_sums
+        from alchemforge.openfe.utils.charge_report import formal_charges, partial_charge_sums
     except ImportError:
         return
     before = dict(formal_charges(input_sdf))
@@ -231,7 +231,7 @@ def _report_net_charges(input_sdf: Path, output_sdf: Path) -> None:
 
 def _charge(args: argparse.Namespace) -> int:
     """Directly calculate partial charges for the ligand (and/or cofactor) SDF."""
-    from chemflow.fe.openfe.utils.charge import ChargeMoleculesConfig
+    from alchemforge.openfe.utils.charge import ChargeMoleculesConfig
 
     inp = Path(args.ligands).expanduser().resolve()
     out = Path(args.out).expanduser().resolve() if args.out else inp.with_name(inp.stem + "_charged.sdf")

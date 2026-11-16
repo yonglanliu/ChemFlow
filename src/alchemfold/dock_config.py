@@ -1,9 +1,11 @@
-"""Shared configuration for AlchemFold docking (multi-engine co-folding).
+"""Shared configuration for AlchemFold docking (multi-engine).
 
-One config drives any supported co-folding engine (Boltz-2, Chai-1). The engine
-is selected with the ``engine`` field; engine-specific input files and commands
-are produced by :mod:`alchemfold.engines`. Optionally a binding-site **pocket**
-constraint steers the ligand into a known site.
+One config drives any supported engine: the co-folding models Boltz-2 and Chai-1
+(from sequence), DiffDock-L (blind diffusion docking into a structure) and GNINA
+(CNN-scored search inside a box). The engine is selected with the ``engine``
+field; engine-specific input files and commands are produced by
+:mod:`alchemfold.engines`. Optionally a binding-site **pocket** constraint steers
+the ligand into a known site — for GNINA that same block defines the search box.
 
 Import-light (PyYAML only): the CLI / desktop / tests work without any model
 installed; only ``run`` needs the chosen engine's package.
@@ -19,12 +21,12 @@ from typing import Any
 
 from alchemfold.utils._config import _deep_merge, _load_yaml, _resolve, _to_namespace
 
-SUPPORTED_ENGINES = {"boltz", "chai", "diffdock"}
+SUPPORTED_ENGINES = {"boltz", "chai", "diffdock", "gnina"}
 SUPPORTED_OUTPUT_FORMATS = {"pdb", "mmcif"}
 SUPPORTED_ACCELERATORS = {"gpu", "cpu", "tpu"}
 
 DEFAULTS: dict[str, Any] = {
-    "engine": "boltz",            # boltz | chai
+    "engine": "boltz",            # boltz | chai | diffdock | gnina
     "workdir": ".",
     # Job name: ALL files of the run — config, engine inputs, SLURM/runner scripts, logs and
     # predictions (out_dir) — live in <workdir>/<jobname>/. Empty => directly in <workdir>.
@@ -69,9 +71,90 @@ DEFAULTS: dict[str, Any] = {
     "diffdock_inference_steps": 20,
     "diffdock_model_dir": None,
     "diffdock_config": None,
-    # Receptor structure for DiffDock (boltz/chai are sequence-based and ignore
-    # this; DiffDock docks into this PDB, or folds the sequence with ESMFold if
-    # no PDB is given).
+    # --- GNINA specific (CNN-scored docking in a BOX; smina/Vina fork) ---
+    # GNINA lives in its OWN env + a ~2 GB static binary (chemflow gnina-env install).
+    # gnina_binary: null => auto-detected (recorded file, $CHEMFLOW_GNINA_BINARY, the
+    # 'gnina' conda env, <ChemFlow root>/gnina, then PATH). Always point this at the
+    # WRAPPER the installer writes, not at gnina.bin — the wrapper supplies cuDNN 9.
+    "gnina_binary": None,
+    "gnina_command": None,         # full override, e.g. "apptainer exec gnina.sif gnina"
+    # dock = search in the box | minimize = relax existing poses | score = score as-is.
+    # minimize/score are the cheap RESCORING modes: feed them poses from Boltz / Chai /
+    # DiffDock (gnina_input_poses) to add a CNN opinion for seconds per pose.
+    "gnina_mode": "dock",
+    # Rescoring input — TWO shapes are accepted (see alchemfold.gnina.prep.split_complex):
+    #   1. "complex": ONE PDB holding receptor + ligand together. Name the ligand residue
+    #      in gnina_ligand_resname and ChemFlow splits it into receptor.pdb + ligand.sdf.
+    #      A PDB has no bond orders, so give gnina_ligand_template_smiles when you can —
+    #      aromaticity and charges feed GNINA's atom typing and its CNN.
+    #   2. "pv": receptor_pdb + a separate ligand/pose file (gnina_input_poses), which may
+    #      hold many poses. This is the pose-viewer shape most docking tools emit.
+    # Left as "auto", the mode is inferred: complex when gnina_ligand_resname is set.
+    "gnina_input_mode": "auto",     # auto | complex | pv
+    "gnina_complex_pdb": None,      # the receptor+ligand PDB (mode complex)
+    "gnina_ligand_resname": None,   # e.g. "LIG", "8HW" (mode complex)
+    "gnina_ligand_chain": None,     # optional, when the resname occurs in several chains
+    "gnina_ligand_template_smiles": None,  # restores bond orders lost by the PDB format
+    "gnina_keep_waters": False,     # keep HOH in the receptor half of a split complex
+    "gnina_input_poses": None,      # 3D pose file to rescore (mode pv)
+    "gnina_output_name": "gnina_poses.sdf",   # output file inside out_dir
+    # --- the binding box (dock mode). Priority: center+size > autobox_ligand >
+    #     the shared `pocket` block's contacts > whole receptor. ---
+    "gnina_autobox_ligand": None,  # reference/crystal ligand file defining the site
+    "gnina_autobox_add": 4.0,      # padding in A around that reference (GNINA default 4)
+    "gnina_autobox_extend": True,  # grow the box so the ligand can rotate (GNINA default on)
+    "gnina_center": None,          # [x, y, z] explicit box centre
+    "gnina_size": None,            # [x, y, z] (or one number for a cube) in Angstrom
+    "gnina_whole_receptor": False, # blind docking over the entire receptor (slow, less accurate)
+    # --- search ---
+    "gnina_exhaustiveness": 8,     # Monte-Carlo chains (GNINA default 8; 16-32 is more thorough)
+    "gnina_num_modes": 9,          # poses reported per ligand
+    "gnina_min_rmsd_filter": None, # drop poses within this RMSD of a better one (default 1)
+    "gnina_energy_range": None,    # keep poses within this kcal/mol of the best
+    "gnina_num_mc_steps": None,    # override the Monte-Carlo steps per chain
+    "gnina_local_only": False,     # local optimisation only, no global search
+    "gnina_minimize_iters": None,  # iterations for gnina_mode: minimize
+    "gnina_scoring": "default",    # default(vina) | vinardo | ad4_scoring | dkoes_scoring | ...
+    "gnina_seed": None,            # null => reuse the top-level `seed`
+    "gnina_cpu": None,             # CPU threads (null = GNINA decides)
+    # --- CNN scoring (what makes GNINA more than smina) ---
+    # none      : empirical scoring only — fastest, plain Vina/Vinardo
+    # rescore   : the CNN re-ranks the final poses (GNINA default; best speed/accuracy)
+    # refinement: the CNN also minimises poses after the search (~10x slower)
+    # metrorescore / metrorefine : the above plus Metropolis sampling
+    # all       : the CNN scores the whole search (~1000x slower; not recommended)
+    "gnina_cnn_scoring": "rescore",
+    "gnina_cnn": None,             # built-in model/ensemble name; null = GNINA 1.3 default
+                                   # ensemble. "fast" for big screens, "default1.0" for the
+                                   # GNINA 1.0 ensemble.
+    "gnina_cnn_model": None,       # custom trained model file
+    "gnina_cnn_weights": None,     # custom weights file
+    "gnina_cnn_rotation": None,    # average the CNN over N rotations (slower, steadier)
+    "gnina_cnn_verbose": False,
+    # CNNscore | CNNaffinity | Energy. This sorts the pose pool BEFORE the redundancy
+    # filter and num_modes cutoff, so it changes which poses survive. For ranking
+    # COMPOUNDS in a screen, CNNaffinity is usually what you want.
+    "gnina_pose_sort_order": None,
+    # --- flexible side chains ---
+    "gnina_flexres": None,         # "A:123,A:145" — residues to treat as flexible
+    "gnina_flexdist": None,        # flexible within this distance of the reference ligand
+    "gnina_flexdist_ligand": None, # that reference (defaults to gnina_autobox_ligand)
+    "gnina_out_flex": None,        # write the flexible-residue poses here
+    # --- covalent docking (GNINA 1.3+) ---
+    "gnina_covalent_rec_atom": None,          # "chain:resid:atomname", e.g. "A:337:OG"
+    "gnina_covalent_lig_atom_pattern": None,  # SMARTS for the ligand's attachment atom
+    "gnina_covalent_lig_atom_position": None,
+    "gnina_covalent_optimize_lig": False,
+    # --- hardware / misc ---
+    "gnina_no_gpu": False,         # force CPU (also implied by accelerator: cpu)
+    "gnina_device": None,          # CUDA device index
+    "gnina_addh": True,            # let Open Babel add hydrogens (GNINA default on)
+    "gnina_log": None,             # GNINA's own log file
+    "gnina_atom_terms": False,     # write per-atom interaction terms
+    "gnina_extra_args": "",        # appended verbatim — escape hatch for unmodelled flags
+    # Receptor structure for DiffDock and GNINA (boltz/chai are sequence-based and
+    # ignore this; DiffDock docks into this PDB, or folds the sequence with ESMFold if
+    # no PDB is given; GNINA REQUIRES it).
     "receptor_pdb": None,
     # --- inputs ---
     "proteins": [],               # [{id, sequence, [msa]}]
@@ -111,7 +194,9 @@ DEFAULTS: dict[str, Any] = {
     # state the model would not otherwise sample). The ligand is never
     # templated, so its pose is still predicted.
     # templates:
-    #   - cif: 7lpe.cif        # .cif (or .pdb on builds that accept it)
+    #   - cif: 7lpe.cif        # .cif or .pdb (a PDB is auto-converted to a Boltz-safe CIF)
+    #     keep_chains: [A]     # optional: protein chains of the file to keep (default: all)
+    #     sequence_from_template: true  # optional: take the protein sequence from the file
     #     chain_id: [A, B]     # chains of THIS config to template (default: best match)
     #     template_id: [A, B]  # matching chains inside the file (default: best match)
     #     force: true          # steering potential during diffusion, not just an input feature
@@ -148,7 +233,11 @@ def load_config(path: str | Path) -> SimpleNamespace:
         conf.workdir = str(base_dir if in_job_folder else Path(conf.workdir) / jobname)
 
     for key in ("receptor_pdb", "diffdock_model_dir", "diffdock_config", "ligand_file",
-                "diffdock_dir", "diffdock_python"):
+                "diffdock_dir", "diffdock_python",
+                "gnina_binary", "gnina_input_poses", "gnina_autobox_ligand",
+                "gnina_complex_pdb",
+                "gnina_flexdist_ligand", "gnina_cnn_model", "gnina_cnn_weights",
+                "gnina_out_flex", "gnina_log"):
         value = getattr(conf, key, None)
         if value:
             setattr(conf, key, _resolve(base_dir, value))
@@ -169,6 +258,18 @@ def load_config(path: str | Path) -> SimpleNamespace:
         cif = getattr(template, "cif", None)
         if cif:
             template.cif = _resolve(base_dir, cif)
+    if getattr(conf, "templates", None):
+        # Optionally take the input sequence from the template, then warn if the input
+        # and template are still different constructs (the usual reason a template
+        # is ignored). Best effort: never block loading the config.
+        try:
+            from alchemfold.boltz.template_prep import (
+                apply_template_sequences, check_sequence_match)
+
+            apply_template_sequences(conf)
+            check_sequence_match(conf)
+        except Exception as exc:
+            print(f"WARNING: template sequence check skipped: {exc}")
     return conf
 
 
@@ -374,12 +475,13 @@ def validate_config(conf: SimpleNamespace) -> None:
     if not proteins:
         raise ValueError("docking requires at least one protein (receptor) chain")
 
-    # DiffDock can dock into a receptor PDB without a sequence (or fold the
-    # sequence with ESMFold); sequence-based engines always need a sequence.
-    sequence_required = not (
-        str(getattr(conf, "engine", "boltz")) == "diffdock"
-        and getattr(conf, "receptor_pdb", None)
-    )
+    # DiffDock and GNINA dock into a receptor STRUCTURE and need no sequence
+    # (DiffDock can also fold a sequence with ESMFold); the co-folding engines
+    # always need one. For GNINA the structure may arrive as a whole complex.
+    _engine = str(getattr(conf, "engine", "boltz"))
+    _has_structure = bool(getattr(conf, "receptor_pdb", None)
+                          or (_engine == "gnina" and getattr(conf, "gnina_complex_pdb", None)))
+    sequence_required = not (_engine in ("diffdock", "gnina") and _has_structure)
 
     ids: set[str] = set()
     for protein in proteins:
@@ -416,10 +518,20 @@ def validate_config(conf: SimpleNamespace) -> None:
         has_library = True
 
     if not ligands and not has_library and len(proteins) < 2:
-        raise ValueError(
-            "docking/co-folding needs a ligand (inline or ligand_file) or >= 2 "
-            "chains; a single apo chain is plain structure prediction"
-        )
+        # GNINA's rescoring modes take their "ligands" from an existing pose file, or
+        # from the ligand split out of a complex PDB. A complex counts as having a ligand
+        # whatever the mode, so the engine's own (much clearer) message about mode/input
+        # mismatches is the one the user sees.
+        _gnina = str(getattr(conf, "engine", "")) == "gnina"
+        rescoring = _gnina and (
+            getattr(conf, "gnina_complex_pdb", None)
+            or (str(getattr(conf, "gnina_mode", "dock")) in ("score", "minimize")
+                and getattr(conf, "gnina_input_poses", None)))
+        if not rescoring:
+            raise ValueError(
+                "docking/co-folding needs a ligand (inline or ligand_file) or >= 2 "
+                "chains; a single apo chain is plain structure prediction"
+            )
 
     if str(getattr(conf, "output_format", "pdb")) not in SUPPORTED_OUTPUT_FORMATS:
         raise ValueError(f"output_format must be one of {sorted(SUPPORTED_OUTPUT_FORMATS)}")
@@ -446,7 +558,10 @@ def _validate_pocket(conf) -> None:
     binder = str(getattr(pocket, "binder", "")).strip()
     # When screening a ligand_file, the binder is assigned per run, so skip the
     # membership check (the runner sets pocket.binder to each library ligand).
-    if not getattr(conf, "ligand_file", None):
+    # GNINA has no binder concept at all — it only reads the contacts, to build
+    # the search box — so the check does not apply there either.
+    engine = str(getattr(conf, "engine", "boltz"))
+    if not getattr(conf, "ligand_file", None) and engine != "gnina":
         ids = _chain_ids(conf)
         if not binder or binder not in ids:
             raise ValueError(
@@ -458,7 +573,9 @@ def _validate_pocket(conf) -> None:
     chain_ids = _chain_ids(conf)
     for contact in contacts:
         chain = str(getattr(contact, "chain", "")).strip()
-        if chain not in chain_ids:
+        # For GNINA the chain is a chain of the receptor PDB, which need not be
+        # declared in the config at all (the config may carry no sequence).
+        if engine != "gnina" and chain not in chain_ids:
             raise ValueError(
                 f"pocket contact chain '{chain}' is not a declared chain id {sorted(chain_ids)}"
             )
@@ -605,9 +722,16 @@ def _validate_templates(conf) -> None:
         chain_ids = _as_id_list(getattr(template, "chain_id", None))
         for chain in chain_ids:
             if chain not in protein_ids:
+                keep = _as_id_list(getattr(template, "keep_chains", None))
                 raise ValueError(
                     f"{where} chain_id '{chain}' is not a protein chain id "
-                    f"{sorted(protein_ids)} — only protein chains can be templated"
+                    f"{sorted(protein_ids)} — only protein chains can be templated. "
+                    "`chain_id` names chains of THIS config (the input), not chains of the "
+                    "template file. To use chain "
+                    f"'{chain}' of the template FILE, set `keep_chains: [{chain}]"
+                    "` (desktop: the Chains box next to Protein PDB) and leave `chain_id` "
+                    "empty (desktop: clear Chains in the Constraints window)"
+                    + (f" — keep_chains is already {keep}" if keep else "")
                 )
         template_ids = _as_id_list(getattr(template, "template_id", None))
         if template_ids and len(template_ids) != len(chain_ids):
@@ -711,6 +835,12 @@ def stage_slurm(
     task = Path(task_directory).expanduser().resolve()
     task.mkdir(parents=True, exist_ok=True)
     script = task / "run_docking.slurm"
+    # The SLURM job carries the job name assigned in the config/desktop (e.g. Boltz_dock).
+    try:
+        slurm_name = str(getattr(load_config(config_path), "jobname", "") or "").strip()
+    except Exception:
+        slurm_name = ""
+    slurm_name = slurm_name or "alchemfold_dock"
 
     gtype = str(gpu_type or "").strip()
     gres = ""
@@ -726,7 +856,7 @@ def stage_slurm(
     )
     script.write_text(
         "#!/bin/bash\n"
-        f"#SBATCH --job-name=alchemfold_dock\n"
+        f"#SBATCH --job-name={slurm_name}\n"
         f"#SBATCH --chdir={shlex.quote(str(task))}\n"
         f"#SBATCH --partition={partition}\n"
         f"{account_line}"
@@ -1001,13 +1131,15 @@ def _parse_templates(
     template_chains=None,
     force: bool = False,
     threshold: float | None = None,
+    keep_chains=None,
 ) -> list[dict]:
     """Build ``templates`` entries from CLI-style arguments.
 
     ``paths`` is one path or a list of them; ``chains`` / ``template_chains``
     accept ``"A,B"`` or a list and apply to every template. ``force`` without an
     explicit ``threshold`` defaults to 2.0 A, which is tight enough to hold a
-    conformational state the model would otherwise not sample.
+    conformational state the model would otherwise not sample. ``keep_chains``
+    limits which protein chains of the file are used.
     """
     if not paths:
         return []
@@ -1015,11 +1147,14 @@ def _parse_templates(
         paths = [paths]
     chain_ids = _as_id_list(chains)
     template_ids = _as_id_list(template_chains)
+    keep = _as_id_list(keep_chains)
     out: list[dict] = []
     for path in paths:
         if not str(path).strip():
             continue
         entry: dict[str, Any] = {"cif": str(Path(str(path)).expanduser().resolve())}
+        if keep:
+            entry["keep_chains"] = list(keep)
         if chain_ids:
             entry["chain_id"] = list(chain_ids)
         if template_ids:
@@ -1058,6 +1193,9 @@ def _format_templates_block(templates: list[dict] | None) -> str:
     ]
     for entry in templates:
         lines.append(f'  - cif: "{entry["cif"]}"\n')
+        if entry.get("keep_chains"):
+            lines.append(f"    keep_chains: [{', '.join(entry['keep_chains'])}]"
+                         "       # protein chains of the file to use\n")
         if entry.get("chain_id"):
             lines.append(f"    chain_id: [{', '.join(entry['chain_id'])}]"
                          "          # chains of THIS config to template\n")
@@ -1078,6 +1216,123 @@ def _format_templates_block(templates: list[dict] | None) -> str:
                          "(then threshold is required)\n")
             lines.append("    # threshold: 2.0             # max backbone deviation (A)\n")
     return "".join(lines)
+
+
+def _gnina_block(*, engine: str, mode: str, exhaustiveness, num_modes, cnn_scoring,
+                 cnn, scoring, autobox_ligand, autobox_add, pose_sort_order,
+                 whole_receptor: bool, no_gpu: bool, binary, input_poses=None,
+                 complex_pdb=None, ligand_resname=None, ligand_chain=None,
+                 ligand_template=None) -> str:
+    """The GNINA section of a generated config.
+
+    Written out in full (uncommented) when ``engine: gnina`` so the file is runnable as
+    soon as the receptor and box are filled in; commented out otherwise, so the same
+    template still documents the options without affecting another engine's run.
+    """
+    active = str(engine).lower() == "gnina"
+    hash_ = "" if active else "# "
+
+    def line(text: str) -> str:
+        return f"{hash_}{text}\n"
+
+    out = ["# --- GNINA (engine: gnina): CNN-scored docking inside a BOX ---------\n"]
+    if active:
+        out.append("# Needs: receptor_pdb above, plus a box (one of the four options below).\n"
+                   "# Install with `chemflow gnina-env install`; the binary is auto-detected.\n")
+    if binary:
+        out.append(line(f'gnina_binary: "{binary}"'))
+    else:
+        out.append(f'# gnina_binary: "/path/to/gnina"   # auto-detected; point at the WRAPPER,\n'
+                   f"#                                  # not gnina.bin (it supplies cuDNN 9)\n")
+    out.append(line(f'gnina_mode: "{mode}"'
+                    "            # dock | minimize | score (the last two RESCORE existing poses)"))
+    if str(mode).lower() in ("score", "minimize"):
+        out.append("# Rescoring input — TWO shapes, pick one:\n")
+        if complex_pdb or ligand_resname:
+            out.append("#   (1) ONE receptor+ligand complex PDB, split here by resname:\n")
+            out.append(line(f'gnina_complex_pdb: "{complex_pdb or "complex.pdb"}"'))
+            out.append(line(f'gnina_ligand_resname: "{ligand_resname or "LIG"}"'
+                            "        # residue name of the ligand in that PDB"))
+            if ligand_chain:
+                out.append(line(f'gnina_ligand_chain: "{ligand_chain}"'))
+            else:
+                out.append('# gnina_ligand_chain: "A"        # if the resname occurs in several chains\n')
+            if ligand_template:
+                out.append(line(f'gnina_ligand_template_smiles: "{ligand_template}"'))
+            else:
+                out.append('# gnina_ligand_template_smiles: "CCO"   # STRONGLY RECOMMENDED: a PDB\n'
+                           "#   stores no bond orders, and aromaticity/charges feed GNINA's atom\n"
+                           "#   typing and its CNN. The template must match the ligand's heavy atoms.\n")
+            out.append("# gnina_keep_waters: false       # keep HOH in the receptor half\n")
+            out.append('#   (2) receptor_pdb + a separate pose file ("pv" shape):\n'
+                       '# gnina_input_poses: "poses.sdf"\n')
+        else:
+            out.append('#   (1) ONE receptor+ligand complex PDB, split here by resname:\n'
+                       '# gnina_complex_pdb: "complex.pdb"\n'
+                       '# gnina_ligand_resname: "LIG"\n'
+                       '# gnina_ligand_template_smiles: "CCO"   # recommended (PDBs lose bond orders)\n'
+                       '#   (2) receptor_pdb above + a separate pose file ("pv" shape):\n')
+            out.append(line(f'gnina_input_poses: "{input_poses or "poses.sdf"}"'
+                            "  # 3D poses to rescore, e.g. from a Boltz/Chai/DiffDock run"))
+    elif input_poses:
+        out.append(f'# gnina_input_poses: "{input_poses}"  # used only by modes score/minimize\n')
+    else:
+        out.append('# gnina_input_poses: "poses.sdf" # (modes score/minimize) poses to rescore\n')
+
+    out.append("# Box, in priority order — set exactly one:\n")
+    if autobox_ligand:
+        out.append(line(f'gnina_autobox_ligand: "{autobox_ligand}"'
+                        "   # crystal/reference ligand marking the site"))
+    else:
+        out.append('# gnina_autobox_ligand: "crystal_ligand.sdf"  # box from a reference ligand\n')
+    out.append(line(f"gnina_autobox_add: {float(autobox_add) if autobox_add else 4.0:g}"
+                    "            # padding in Angstrom around that reference (GNINA default 4)"))
+    out.append("# gnina_center: [12.5, -3.0, 20.1]   # or an explicit box ...\n"
+               "# gnina_size: [20.0, 20.0, 20.0]     # ... centre + size\n")
+    out.append("#   (a `pocket:` block with contacts also works — its residues become the box)\n")
+    out.append(line(f"gnina_whole_receptor: {'true' if whole_receptor else 'false'}"
+                    "   # blind docking over the WHOLE receptor (slow, less accurate)"))
+
+    out.append("# Search:\n")
+    out.append(line(f"gnina_exhaustiveness: {int(exhaustiveness) if exhaustiveness else 8}"
+                    "        # Monte-Carlo chains (default 8; 16-32 = more thorough, linearly slower)"))
+    out.append(line(f"gnina_num_modes: {int(num_modes) if num_modes else 9}"
+                    "             # poses reported per ligand"))
+    out.append(line(f'gnina_scoring: "{scoring or "default"}"'
+                    "      # default(vina) | vinardo | ad4_scoring | dkoes_scoring"))
+
+    out.append("# CNN scoring — this is what GNINA adds over smina/Vina:\n"
+               "#   none       empirical only (fastest; plain Vina/Vinardo)\n"
+               "#   rescore    CNN re-ranks the final poses (default; best speed/accuracy)\n"
+               "#   refinement CNN also minimises poses after the search (~10x slower)\n"
+               "#   metrorescore | metrorefine   the above + Metropolis sampling\n"
+               "#   all        CNN throughout the search (~1000x slower; not recommended)\n")
+    out.append(line(f'gnina_cnn_scoring: "{cnn_scoring or "rescore"}"'))
+    if cnn:
+        out.append(line(f'gnina_cnn: "{cnn}"'
+                        "         # built-in model/ensemble ('fast' for big screens)"))
+    else:
+        out.append('# gnina_cnn: "fast"              # built-in model/ensemble; default = the\n'
+                   "#                                # GNINA 1.3 ensemble. 'fast' for big screens,\n"
+                   "#                                # 'default1.0' for the GNINA 1.0 ensemble\n")
+    if pose_sort_order:
+        out.append(line(f'gnina_pose_sort_order: "{pose_sort_order}"'))
+    else:
+        out.append('# gnina_pose_sort_order: "CNNaffinity"  # CNNscore | CNNaffinity | Energy;\n'
+                   "#   sorts the pose pool BEFORE the redundancy filter and num_modes cutoff,\n"
+                   "#   so it changes which poses survive. CNNaffinity ranks COMPOUNDS best.\n")
+
+    out.append("# Flexible side chains / covalent docking (optional):\n"
+               '# gnina_flexres: "A:123,A:145"   # residues to treat as flexible\n'
+               "# gnina_flexdist: 3.5            # ... or everything this close to the reference ligand\n"
+               '# gnina_covalent_rec_atom: "A:337:OG"       # covalent docking (GNINA 1.3+)\n'
+               '# gnina_covalent_lig_atom_pattern: "CCCSCCCN"\n')
+    out.append("# Hardware:\n")
+    out.append(line(f"gnina_no_gpu: {'true' if no_gpu else 'false'}"
+                    "            # true = CPU only (consider gnina_cnn_scoring: none then)"))
+    out.append("# gnina_cpu: 8                   # CPU threads for the search\n"
+               '# gnina_extra_args: ""           # appended verbatim (GNINA has ~150 flags)\n')
+    return "".join(out)
 
 
 def default_yaml_text(
@@ -1112,6 +1367,24 @@ def default_yaml_text(
     jobname: str = "",
     diffdock_trajectory: bool = False,
     diffdock_batch_size: int | None = None,
+    gnina_mode: str = "dock",
+    gnina_input_poses: str | None = None,
+    gnina_complex_pdb: str | None = None,
+    gnina_ligand_resname: str | None = None,
+    gnina_ligand_chain: str | None = None,
+    gnina_ligand_template_smiles: str | None = None,
+    gnina_keep_waters: bool = False,
+    gnina_exhaustiveness: int | None = None,
+    gnina_num_modes: int | None = None,
+    gnina_cnn_scoring: str | None = None,
+    gnina_cnn: str | None = None,
+    gnina_scoring: str | None = None,
+    gnina_autobox_ligand: str | None = None,
+    gnina_autobox_add: float | None = None,
+    gnina_pose_sort_order: str | None = None,
+    gnina_whole_receptor: bool = False,
+    gnina_no_gpu: bool = False,
+    gnina_binary: str | None = None,
     templates: list | None = None,
     constraints: list | None = None,
 ) -> str:
@@ -1138,7 +1411,25 @@ def default_yaml_text(
         "                   # true = steering potential during diffusion, "
         "not just a soft feature\n"
     )
-    if parsed_contacts:
+    if str(engine).lower() == "gnina":
+        # For GNINA the pocket is purely a geometric box: no binder chain, no soft
+        # max_distance, no steering potential. Emitting those would be three knobs
+        # that quietly do nothing.
+        if parsed_contacts:
+            pocket_block = (
+                "pocket:                         # these residues define the GNINA SEARCH BOX\n"
+                "  contacts:                     # (box = their bounding box + gnina_autobox_add)\n"
+                + "".join(f"    - {{chain: {ch}, residue: {res}}}\n"
+                          for ch, res in parsed_contacts)
+            )
+        else:
+            pocket_block = (
+                "# pocket:                       # residues defining the GNINA search box\n"
+                "#   contacts:                   # (an alternative to gnina_autobox_ligand)\n"
+                f"#     - {{chain: {protein_id}, residue: 123}}\n"
+                f"#     - {{chain: {protein_id}, residue: 145}}\n"
+            )
+    elif parsed_contacts:
         # Real pocket constraint built from caller-supplied residues.
         binder = str(pocket_binder or ligand_id).strip() or ligand_id
         lines = [
@@ -1170,7 +1461,15 @@ def default_yaml_text(
             "#   contacts:\n"
             f"#     - {{chain: {protein_id}, residue: 123}}\n"
         )
-    if ligand_file:
+    if str(engine).lower() == "gnina" and str(gnina_mode).lower() in ("score", "minimize"):
+        # Rescoring reads its molecules from gnina_input_poses, so an inline ligand here
+        # would be written out and then ignored — worse than saying nothing.
+        ligand_block = (
+            "# No 'ligands' / 'ligand_file' for a GNINA rescoring run: the molecules come\n"
+            "# from gnina_input_poses above (they already have 3D coordinates, which is\n"
+            "# the whole point — a SMILES has nothing to score).\n"
+        )
+    elif ligand_file:
         ligand_block = (
             "# Dock the ligand(s) from an uploaded file (one run per entry, output\n"
             "# under <workdir>/ligands/<id>/). Supports SMILES/.smi, .cxsmiles, CSV,\n"
@@ -1194,81 +1493,155 @@ def default_yaml_text(
             '# ligand_file: "library.cxsmiles.bz2"\n'
             '# ligand_file_format: "auto"    # auto | csv | smiles | cxsmiles | sdf\n'
         )
-    return (
+    # ------------------------------------------------------------------
+    # Only the chosen engine's settings are written. A config that lists every
+    # engine's keys is mostly noise: it invites editing a field the run will
+    # ignore, and hides which knobs actually apply. Shared keys always appear.
+    # ------------------------------------------------------------------
+    eng = str(engine).lower()
+    is_boltz, is_chai = eng == "boltz", eng == "chai"
+    is_diffdock, is_gnina = eng == "diffdock", eng == "gnina"
+    cofolding = is_boltz or is_chai          # sequence-based: Boltz-2 / Chai-1
+    structure_based = is_diffdock or is_gnina
+
+    _ENGINE_HEADER = {
+        "boltz": "#   engine: boltz -> Boltz-2: co-folds the complex from sequence;\n"
+                 "#                   supports binding-affinity prediction.\n",
+        "chai": "#   engine: chai  -> Chai-1: co-folds the complex from sequence.\n",
+        "diffdock": "#   engine: diffdock -> DiffDock-L: blind diffusion docking into a\n"
+                    "#                   receptor PDB. No pocket, no affinity.\n",
+        "gnina": "#   engine: gnina -> GNINA: CNN-scored search in a BOX inside a\n"
+                 "#                   receptor PDB. Fast; reports CNNaffinity.\n",
+    }
+
+    parts: list[str] = [
         "# ===================================================================\n"
-        "# AlchemFold docking (co-folding). Jointly predict a receptor+ligand\n"
-        "# complex with the chosen model; optionally steer the ligand into a\n"
-        "# known pocket. Output feeds OpenMM modeling -> FEP.\n"
-        "#   engine: boltz -> Boltz-2 (needs `boltz`); supports affinity\n"
-        "#   engine: chai  -> Chai-1  (needs `chai-lab`)\n"
-        "#   engine: diffdock -> DiffDock (docks a ligand into a receptor PDB;\n"
-        "#                       no pocket/affinity; needs the DiffDock repo)\n"
+        "# AlchemFold docking. Predict or search for a receptor+ligand complex,\n"
+        "# then feed the result to OpenMM modeling -> FEP.\n"
+        + _ENGINE_HEADER.get(eng, "")
+        + "# Only this engine's settings are listed; switch engines by\n"
+        "# regenerating the config (alchemfold dock generate --engine ...).\n"
         "# ===================================================================\n"
         "\n"
-        f'engine: "{engine}"              # boltz | chai\n'
-        'workdir: "."                    # working directory ("." = the current directory you run from)\n'
-        + (f'jobname: "{jobname}"            # job folder: EVERYTHING (config, inputs, scripts, logs, predictions) '
-           f"goes to <workdir>/{jobname}/\n" if jobname else "")
-        + f'out_dir: "{out_dir}"            # predictions folder (inside the job folder when jobname is set)\n'
-        'output_format: "pdb"            # pdb | mmcif (Chai writes mmCIF)\n'
-        f"use_msa_server: {'true' if use_msa_server else 'false'}            "
-        "# compute MSAs via the model's server (needs internet; false on offline nodes)\n"
-        "seed: 1\n"
-        'accelerator: "gpu"              # gpu | cpu | tpu\n'
-        "devices: 1\n"
-        f"diffusion_samples: {int(diffusion_samples)}            # predicted poses (chai: --num-diffn-samples)\n"
-        f"recycling_steps: {int(recycling_steps)}               # chai: --num-trunk-recycles\n"
-        f"sampling_steps: {int(sampling_steps)}             # Boltz only\n"
-        f"no_kernels: {'true' if no_kernels else 'false'}                # Boltz only: true = pure-PyTorch "
-        "(default; works without cuequivariance/trifast). false needs the kernels: "
-        "`chemflow boltz-env install` (that env is then used automatically)\n"
-        "override: false\n"
-        + (f'cache_dir: "{cache_dir}"' + " " * max(1, 10 - len(str(cache_dir)))
-           + "# model/CCD weights cache (boltz --cache / chai downloads); avoid HOME quota\n"
-           if cache_dir else
-           '# cache_dir: "/data/$USER/.alchemfold_cache"  # model/CCD weights cache; '
-           "use /data or scratch, never HOME (disk quota)\n")
-        + f"{affinity_block}"
-        + (f'boltz_command: "{boltz_command}"'
-           + (" " * max(1, 10 - len(str(boltz_command))))
-           + "# Boltz-2 from its own env\n"
-           if boltz_command else
-           'boltz_command: "boltz"          # engine: boltz — found in the '
-           "sibling conda env named 'boltz'\n")
-        + (f'chai_command: "{chai_command}"'
-           + (" " * max(1, 10 - len(str(chai_command))))
-           + "# Chai-1 from its own env\n"
-           if chai_command else
-           'chai_command: "chai-lab"        # engine: chai — found in the '
-           "sibling conda env named 'chai'\n")
-        + "# --- DiffDock (engine: diffdock) docks into a receptor structure ---\n"
-        + (f'receptor_pdb: "{receptor_pdb}"   # receptor structure DiffDock docks into\n'
-           if receptor_pdb else
-           '# receptor_pdb: "receptor.pdb"  # receptor structure (or omit to fold the sequence via ESMFold)\n')
-        + "# DiffDock-L runs from its OWN env (chemflow diffdock-env install); paths are auto-detected:\n"
-        '# diffdock_python: "/path/to/envs/diffdock/bin/python"\n'
-        '# diffdock_dir: "/path/to/DiffDock"\n'
-        + (f"diffdock_samples: {int(diffdock_samples)}            # poses per ligand (the best by confidence is kept)\n"
-           if diffdock_samples else
-           "# diffdock_samples: 10           # poses per ligand (confidence ranks them)\n")
-        + (f"diffdock_inference_steps: {int(diffdock_steps)}     # denoising (reverse-diffusion) steps; default 20\n"
-           if diffdock_steps else
-           "# diffdock_inference_steps: 20   # denoising (reverse-diffusion) steps\n")
-        + (f"diffdock_batch_size: {int(diffdock_batch_size)}       # GPU batch over one ligand's poses (default 10); raise only if poses > 10\n"
-           if diffdock_batch_size else
-           "# diffdock_batch_size: 10      # GPU batch over one ligand's poses (default 10); only helps when poses > batch\n")
-        + ("diffdock_trajectory: true      # save the diffusion trajectory: rank<k>_reverseprocess.pdb (multi-frame, ligand only)\n"
-           if diffdock_trajectory else
-           "# diffdock_trajectory: true    # save the diffusion trajectory (multi-frame PDB per pose)\n")
-        + '# diffdock_model_dir: "/path/to/DiffDock/workdir"\n'
-        "\n"
-        + _format_proteins_block(proteins or [(protein_id, sequence)])
-        + "\n"
-        f"{ligand_block}"
-        "\n"
-        f"{pocket_block}"
-        "\n"
-        + _format_constraints_block(constraints)
-        + "\n"
-        + _format_templates_block(templates)
-    )
+        f'engine: "{engine}"              # boltz | chai | diffdock | gnina\n'
+        'workdir: "."                    # working directory ("." = the current directory you run from)\n',
+    ]
+    if jobname:
+        parts.append(f'jobname: "{jobname}"            # job folder: EVERYTHING (config, inputs, '
+                     f"scripts, logs, predictions) goes to <workdir>/{jobname}/\n")
+    parts.append(f'out_dir: "{out_dir}"            # predictions folder '
+                 "(inside the job folder when jobname is set)\n")
+    if cofolding:
+        parts.append('output_format: "pdb"            # pdb | mmcif (Chai writes mmCIF)\n')
+        parts.append(f"use_msa_server: {'true' if use_msa_server else 'false'}            "
+                     "# compute MSAs via the model's server (needs internet; false on "
+                     "offline nodes)\n")
+    parts.append("seed: 1\n")
+    parts.append('accelerator: "gpu"              # gpu | cpu | tpu'
+                 + ("  (cpu also implies gnina --no_gpu)\n" if is_gnina else "\n"))
+    if cofolding:
+        parts.append("devices: 1\n")
+        parts.append(f"diffusion_samples: {int(diffusion_samples)}            "
+                     "# predicted poses (chai: --num-diffn-samples)\n")
+        parts.append(f"recycling_steps: {int(recycling_steps)}               "
+                     "# chai: --num-trunk-recycles\n")
+    if is_boltz:
+        parts.append(f"sampling_steps: {int(sampling_steps)}             # Boltz only\n")
+        parts.append(f"no_kernels: {'true' if no_kernels else 'false'}                "
+                     "# true = pure-PyTorch (default; works without cuequivariance/trifast). "
+                     "false needs the kernels: `chemflow boltz-env install`\n")
+    parts.append("override: false\n")
+    parts.append("keep_raw: false                 # true = keep the engine's raw output after a "
+                 "run (default: delete what finished OK)\n")
+    if cofolding:
+        parts.append(
+            f'cache_dir: "{cache_dir}"' + " " * max(1, 10 - len(str(cache_dir)))
+            + "# model/CCD weights cache (boltz --cache / chai downloads); avoid HOME quota\n"
+            if cache_dir else
+            '# cache_dir: "/data/$USER/.alchemfold_cache"  # model/CCD weights cache; '
+            "use /data or scratch, never HOME (disk quota)\n")
+    if is_boltz:
+        parts.append(affinity_block)
+        parts.append(f'boltz_command: "{boltz_command}"'
+                     + (" " * max(1, 10 - len(str(boltz_command))))
+                     + "# Boltz-2 from its own env\n"
+                     if boltz_command else
+                     'boltz_command: "boltz"          # found in the sibling conda env '
+                     "named 'boltz'\n")
+    if is_chai:
+        parts.append(f'chai_command: "{chai_command}"'
+                     + (" " * max(1, 10 - len(str(chai_command))))
+                     + "# Chai-1 from its own env\n"
+                     if chai_command else
+                     'chai_command: "chai-lab"        # found in the sibling conda env '
+                     "named 'chai'\n")
+
+    if structure_based:
+        parts.append("# --- Receptor structure --------------------------------------------\n")
+        parts.append(
+            f'receptor_pdb: "{receptor_pdb}"   # receptor structure to dock into\n'
+            if receptor_pdb else
+            ('# receptor_pdb: "receptor.pdb"  # REQUIRED (or give a complex below)\n'
+             if is_gnina else
+             '# receptor_pdb: "receptor.pdb"  # receptor structure, or omit to fold the '
+             "sequence with ESMFold\n"))
+
+    if is_diffdock:
+        parts.append(
+            "# DiffDock-L runs from its OWN env (chemflow diffdock-env install); "
+            "paths are auto-detected:\n"
+            '# diffdock_python: "/path/to/envs/diffdock/bin/python"\n'
+            '# diffdock_dir: "/path/to/DiffDock"\n')
+        parts.append(
+            f"diffdock_samples: {int(diffdock_samples)}            "
+            "# poses per ligand (the best by confidence is kept)\n"
+            if diffdock_samples else
+            "# diffdock_samples: 10           # poses per ligand (confidence ranks them)\n")
+        parts.append(
+            f"diffdock_inference_steps: {int(diffdock_steps)}     "
+            "# denoising (reverse-diffusion) steps; default 20\n"
+            if diffdock_steps else
+            "# diffdock_inference_steps: 20   # denoising (reverse-diffusion) steps\n")
+        parts.append(
+            f"diffdock_batch_size: {int(diffdock_batch_size)}       "
+            "# GPU batch over one ligand's poses (default 10)\n"
+            if diffdock_batch_size else
+            "# diffdock_batch_size: 10      # GPU batch over one ligand's poses "
+            "(default 10); only helps when poses > batch\n")
+        parts.append(
+            "diffdock_trajectory: true      # save the diffusion trajectory: "
+            "rank<k>_reverseprocess.pdb (multi-frame, ligand only)\n"
+            if diffdock_trajectory else
+            "# diffdock_trajectory: true    # save the diffusion trajectory "
+            "(multi-frame PDB per pose)\n")
+        parts.append('# diffdock_model_dir: "/path/to/DiffDock/workdir"\n')
+
+    if is_gnina:
+        parts.append(_gnina_block(
+            engine=engine, mode=gnina_mode, exhaustiveness=gnina_exhaustiveness,
+            num_modes=gnina_num_modes, cnn_scoring=gnina_cnn_scoring, cnn=gnina_cnn,
+            scoring=gnina_scoring, autobox_ligand=gnina_autobox_ligand,
+            autobox_add=gnina_autobox_add, pose_sort_order=gnina_pose_sort_order,
+            whole_receptor=gnina_whole_receptor, no_gpu=gnina_no_gpu, binary=gnina_binary,
+            input_poses=gnina_input_poses, complex_pdb=gnina_complex_pdb,
+            ligand_resname=gnina_ligand_resname, ligand_chain=gnina_ligand_chain,
+            ligand_template=gnina_ligand_template_smiles))
+
+    parts.append("\n")
+    if is_gnina:
+        parts.append("# GNINA never reads the sequence (it docks into receptor_pdb above);\n"
+                     "# this block only satisfies config validation.\n")
+    parts.append(_format_proteins_block(proteins or [(protein_id, sequence)]))
+    parts.append("\n")
+    parts.append(ligand_block)
+    parts.append("\n")
+    # DiffDock docks blind, so a pocket block would be silently ignored there.
+    if not is_diffdock:
+        parts.append(pocket_block)
+        parts.append("\n")
+    # Templates and bond/contact constraints are Boltz-2 features.
+    if is_boltz:
+        parts.append(_format_constraints_block(constraints))
+        parts.append("\n")
+        parts.append(_format_templates_block(templates))
+    return "".join(parts)

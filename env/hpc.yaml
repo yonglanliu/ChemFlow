@@ -81,6 +81,11 @@ docking:
       gpus: 2
       gpu_type: a100
       mem: 64G
+    docking-4gpu:
+      time: "1-00:00:00"
+      gpus: 4
+      gpu_type: a100
+      mem: 128G
 
 # ------------------------------------------------------------------
 # Virtual screening — library -> shards -> SLURM array (1 task per shard).

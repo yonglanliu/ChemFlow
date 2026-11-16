@@ -26,7 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from chemflow.fe.openmm_modeling.membrane_relax_config import (
+from alchemforge.openmm_modeling.membrane_relax_config import (
     DEFAULT_FORCEFIELDS,
     _deep_merge,
     _load_yaml,

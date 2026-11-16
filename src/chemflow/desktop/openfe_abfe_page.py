@@ -226,7 +226,7 @@ class OpenFEAbfeWorkflowPage(QTabWidget):
         if not source:
             return
         try:
-            from chemflow.fe.openfe.utils.charge_report import molecule_svg
+            from alchemforge.openfe.utils.charge_report import molecule_svg
             svg = molecule_svg(source, name)
         except Exception as exc:
             self.charge_status.setText(f"Could not draw {name}: {exc}")
@@ -291,7 +291,7 @@ class OpenFEAbfeWorkflowPage(QTabWidget):
         if not src or not Path(src).expanduser().is_file():
             return
         try:
-            from chemflow.fe.openfe.utils.charge_report import formal_charges, partial_charge_sums
+            from alchemforge.openfe.utils.charge_report import formal_charges, partial_charge_sums
             before = formal_charges(src)
             charged = self.charged_out.text()
             after = (partial_charge_sums(charged)
@@ -870,7 +870,7 @@ class OpenFEAbfeWorkflowPage(QTabWidget):
         if path is None:
             return None
         try:
-            from chemflow.fe.openfe.workflow_defaults import prepare_project
+            from alchemforge.openfe.workflow_defaults import prepare_project
             prepare_project(
                 conf,
                 default_jobname=self.jobname.text().strip() or "abfe",
@@ -919,7 +919,7 @@ class OpenFEAbfeWorkflowPage(QTabWidget):
             return None
         conf = build_config(self._overrides())
         conf["workdir"] = str(Path(self._workdir()).expanduser().resolve())
-        from chemflow.fe.openfe.workflow_defaults import resolve_layout
+        from alchemforge.openfe.workflow_defaults import resolve_layout
         layout = resolve_layout(conf, default_jobname=self.jobname.text().strip() or "abfe")
         conf["json_dir"] = str(layout["json"])
         conf["result_dir"] = str(layout["results"])

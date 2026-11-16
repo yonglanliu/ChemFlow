@@ -1,7 +1,7 @@
 """Qt-free config core for the OpenFE SepTop workflow page.
 
 Mirrors AlchemForge's OpenFE SepTop setup (the single YAML consumed by
-``chemflow.fe.openfe.septop.create_json``). SepTop is a RELATIVE method with
+``alchemforge.openfe.septop.create_json``). SepTop is a RELATIVE method with
 separated topologies: two ligands A and B are perturbed at once (A coupled while
 B is decoupled, and vice versa), so every lambda column comes in an ``_A`` / ``_B``
 pair. Like RBFE it plans a perturbation network (mapper/planner); like ABFE it

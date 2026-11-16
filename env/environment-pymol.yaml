@@ -1,0 +1,43 @@
+name: pymol
+
+# PyMOL — interactive molecular viewer, used by ChemFlow Studio to show docked poses.
+#
+# TWO EDITIONS, and you only need this file for one of them:
+#
+#   open-source  PyMOL (this file). Free, installs from conda-forge, no licence key.
+#                  chemflow pymol-env install
+#                  chemflow pymol-env install --edition open-source
+#
+#   licensed     Incentive PyMOL from Schrodinger (what many sites already have).
+#                Do NOT create this env — just tell ChemFlow where it is:
+#                  chemflow pymol-env install --edition licensed --pymol /path/to/pymol
+#                It is recorded in ~/.config/chemflow/pymol.yaml and used as-is, so your
+#                licence, plugins and settings are untouched.
+#
+# Either way the desktop talks to PyMOL over its built-in XML-RPC server (`pymol -R`,
+# port 9123 by default) rather than launching a new process per pose. That is what makes
+# it an *interactive* session: poses accumulate in one window, so you can compare them,
+# align them, and keep your orientation between clicks. Both editions support -R.
+#
+# HEADLESS / HPC NOTE: PyMOL needs a display. Over SSH use X11 forwarding (`ssh -X`) or a
+# VNC desktop; otherwise the launch fails with a Qt/GLX error. On a login node without a
+# display, copy the poses to your workstation instead — ChemFlow prints their paths.
+
+channels:
+  - conda-forge
+
+dependencies:
+  # PyMOL's conda-forge build pins its own Python; 3.11 is what ChemFlow targets and what
+  # the current pymol-open-source builds support.
+  - python=3.11
+  - pip
+
+  # The viewer itself. This package provides the `pymol` executable, the Qt GUI and the
+  # xmlrpc server behind `-R`.
+  - pymol-open-source>=3.0
+
+  # Handy for the structure files ChemFlow hands over (SDF/mmCIF conversion, quick checks)
+  # and so a user can script against the same env.
+  - "rdkit>=2023.09"
+  - numpy
+  - pyyaml

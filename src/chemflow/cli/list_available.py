@@ -63,8 +63,20 @@ ENVIRONMENTS: tuple[Env, ...] = (
         "Chai-1 co-folding"),
     Env("diffdock", "chemflow diffdock-env install", "environment-diffdock.yaml",
         "DiffDock-L diffusion docking; also clones the DiffDock repo"),
+    Env("gnina", "chemflow gnina-env install", "environment-gnina.yaml",
+        "GNINA CNN docking (Vina/smina fork); binary + CUDA runtime, or a container",
+        "Two editions. binary (default): this env supplies the CUDA 12 runtime and "
+        "cuDNN 9 the release binary links dynamically. container "
+        "(--edition container): pulls the GNINA image with apptainer/singularity and "
+        "does NOT use this env — required on RHEL/Rocky HPC, where the Ubuntu-built "
+        "binary fails with 'GLIBC_2.35 not found'. Use --dir to keep either off HOME."),
     Env("rosetta", "chemflow rosetta-env install", "environment-rosetta.yaml",
         "Classic Rosetta C++ apps + PyRosetta (conda, no licence tarball)"),
+    Env("pymol", "chemflow pymol-env install", "environment-pymol.yaml",
+        "PyMOL viewer driven by the desktop over XML-RPC (open-source build)",
+        "Only needed for the open-source build. With a licensed Incentive PyMOL run "
+        "`chemflow pymol-env install --edition licensed --pymol <path>` — that installs "
+        "nothing and leaves your licence and plugins alone."),
     Env("reinvent", "chemflow reinvent-env install", "environment-reinvent.yaml",
         "REINVENT4 generative models",
         "Built from the bundled REINVENT4/ source clone."),

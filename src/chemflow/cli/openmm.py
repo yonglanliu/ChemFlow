@@ -9,7 +9,7 @@ membrane) that later feed OpenFE / GROMACS free-energy calculations:
     chemflow openmm modeling relax-membrane  {validate,stage,run} CONFIG
     chemflow openmm modeling md              {validate,stage,run} CONFIG
 
-The modeling steps live in ``chemflow.fe.openmm_modeling.*``. The light config
+The modeling steps live in ``alchemforge.openmm_modeling.*``. The light config
 layer (validate/stage/generate) needs no OpenMM; only ``run`` imports it.
 """
 
@@ -34,12 +34,12 @@ def _run_cmd(command: list[str], *, dry_run: bool) -> int:
 
 
 def _relax_cmd(conf_path: Path) -> list[str]:
-    return [sys.executable, "-m", "chemflow.fe.openmm_modeling.membrane_relax",
+    return [sys.executable, "-m", "alchemforge.openmm_modeling.membrane_relax",
             "--config", str(conf_path)]
 
 
 def _relax_validate(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.membrane_relax_config import (
+    from alchemforge.openmm_modeling.membrane_relax_config import (
         load_config, validate_config,
     )
     conf_path = Path(args.config).expanduser().resolve()
@@ -50,7 +50,7 @@ def _relax_validate(args: argparse.Namespace) -> int:
 
 
 def _relax_stage(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.membrane_relax_config import (
+    from alchemforge.openmm_modeling.membrane_relax_config import (
         load_config, stage as stage_relax, validate_config,
     )
     conf_path = Path(args.config).expanduser().resolve()
@@ -64,7 +64,7 @@ def _relax_stage(args: argparse.Namespace) -> int:
 
 def _relax_run(args: argparse.Namespace) -> int:
     conf_path = Path(args.config).expanduser().resolve()
-    from chemflow.fe.openmm_modeling.membrane_relax_config import (
+    from alchemforge.openmm_modeling.membrane_relax_config import (
         load_config, validate_config,
     )
     conf = load_config(conf_path)
@@ -81,14 +81,14 @@ def _relax_run(args: argparse.Namespace) -> int:
 
 
 def _build_cmd(conf_path: Path) -> list[str]:
-    return [sys.executable, "-m", "chemflow.fe.openmm_modeling.membrane_build",
+    return [sys.executable, "-m", "alchemforge.openmm_modeling.membrane_build",
             "--config", str(conf_path)]
 
 
 def _preflight(conf, label: str) -> int:
     """Check the actual structure, not just the YAML. Reports every problem at once."""
     try:
-        from chemflow.fe.openmm_modeling.membrane_relax import preflight_structure
+        from alchemforge.openmm_modeling.membrane_relax import preflight_structure
     except ImportError as exc:
         print(f"(structure pre-flight skipped: {exc})")
         return 0
@@ -109,7 +109,7 @@ def _preflight(conf, label: str) -> int:
 
 
 def _build_validate(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.membrane_build_config import (
+    from alchemforge.openmm_modeling.membrane_build_config import (
         load_config, validate_config,
     )
     conf_path = Path(args.config).expanduser().resolve()
@@ -120,7 +120,7 @@ def _build_validate(args: argparse.Namespace) -> int:
 
 
 def _build_stage(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.membrane_build_config import (
+    from alchemforge.openmm_modeling.membrane_build_config import (
         load_config, stage as stage_build, validate_config,
     )
     conf_path = Path(args.config).expanduser().resolve()
@@ -134,7 +134,7 @@ def _build_stage(args: argparse.Namespace) -> int:
 
 def _build_run(args: argparse.Namespace) -> int:
     conf_path = Path(args.config).expanduser().resolve()
-    from chemflow.fe.openmm_modeling.membrane_build_config import (
+    from alchemforge.openmm_modeling.membrane_build_config import (
         load_config, validate_config,
     )
     conf = load_config(conf_path)
@@ -148,12 +148,12 @@ def _build_run(args: argparse.Namespace) -> int:
 
 
 def _soluble_cmd(conf_path: Path) -> list[str]:
-    return [sys.executable, "-m", "chemflow.fe.openmm_modeling.soluble_build",
+    return [sys.executable, "-m", "alchemforge.openmm_modeling.soluble_build",
             "--config", str(conf_path)]
 
 
 def _soluble_validate(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.soluble_build_config import (
+    from alchemforge.openmm_modeling.soluble_build_config import (
         load_config, validate_config,
     )
     conf_path = Path(args.config).expanduser().resolve()
@@ -164,7 +164,7 @@ def _soluble_validate(args: argparse.Namespace) -> int:
 
 
 def _soluble_stage(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.soluble_build_config import (
+    from alchemforge.openmm_modeling.soluble_build_config import (
         load_config, stage as stage_soluble, validate_config,
     )
     conf_path = Path(args.config).expanduser().resolve()
@@ -178,7 +178,7 @@ def _soluble_stage(args: argparse.Namespace) -> int:
 
 def _soluble_run(args: argparse.Namespace) -> int:
     conf_path = Path(args.config).expanduser().resolve()
-    from chemflow.fe.openmm_modeling.soluble_build_config import (
+    from alchemforge.openmm_modeling.soluble_build_config import (
         load_config, validate_config,
     )
     conf = load_config(conf_path)
@@ -192,12 +192,12 @@ def _soluble_run(args: argparse.Namespace) -> int:
 
 
 def _md_cmd(conf_path: Path) -> list[str]:
-    return [sys.executable, "-m", "chemflow.fe.openmm_modeling.md_run",
+    return [sys.executable, "-m", "alchemforge.openmm_modeling.md_run",
             "--config", str(conf_path)]
 
 
 def _md_validate(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.md_config import load_config, validate_config
+    from alchemforge.openmm_modeling.md_config import load_config, validate_config
     conf_path = Path(args.config).expanduser().resolve()
     conf = load_config(conf_path)
     validate_config(conf)
@@ -206,7 +206,7 @@ def _md_validate(args: argparse.Namespace) -> int:
 
 
 def _md_stage(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.md_config import (
+    from alchemforge.openmm_modeling.md_config import (
         load_config, stage as stage_md, validate_config,
     )
     conf_path = Path(args.config).expanduser().resolve()
@@ -220,7 +220,7 @@ def _md_stage(args: argparse.Namespace) -> int:
 
 def _md_run_handler(args: argparse.Namespace) -> int:
     conf_path = Path(args.config).expanduser().resolve()
-    from chemflow.fe.openmm_modeling.md_config import load_config, validate_config
+    from alchemforge.openmm_modeling.md_config import load_config, validate_config
     conf = load_config(conf_path)
     validate_config(conf)
     return _run_cmd(_md_cmd(conf_path), dry_run=args.dry_run)
@@ -232,14 +232,14 @@ def _md_run_handler(args: argparse.Namespace) -> int:
 
 
 def _assemble_validate(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.assemble import validate_configs
+    from alchemforge.openmm_modeling.assemble import validate_configs
     validate_configs(args.build, args.relax, args.md)
     print("Valid assembly configs: build + relax" + (" + md" if args.md else ""))
     return 0
 
 
 def _assemble_run(args: argparse.Namespace) -> int:
-    from chemflow.fe.openmm_modeling.assemble import assemble
+    from alchemforge.openmm_modeling.assemble import assemble
     assemble(args.build, args.relax, md_cfg=args.md, dry_run=args.dry_run)
     return 0
 
@@ -326,7 +326,7 @@ def _modeling_generate(args: argparse.Namespace) -> int:
     import importlib
 
     module = importlib.import_module(
-        f"chemflow.fe.openmm_modeling.{_MODELING_KINDS[args.kind][0]}"
+        f"alchemforge.openmm_modeling.{_MODELING_KINDS[args.kind][0]}"
     )
 
     # Pass only the keyword arguments each generator actually accepts.

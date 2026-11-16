@@ -29,12 +29,12 @@ _SUBCOMMANDS = [
     ("chemflow.cli.network", "add_network_parser"),
     ("chemflow.cli.openmm", "add_openmm_parser"),
     ("chemflow.cli.tools", "add_tools_parser"),
-    ("chemflow.fe.gromacs.rbfe.workflow", "add_ligand_rbfe_parser"),
-    ("chemflow.fe.gromacs.rbfe.prep_cli", "add_rbfe_prep_parser"),
-    ("chemflow.fe.gromacs.abfe.workflow", "add_abfe_gromacs_parser"),
-    ("chemflow.fe.gromacs.septop.workflow", "add_septop_gromacs_parser"),
-    ("chemflow.fe.gromacs.resFEP.workflow", "add_resfep_parser"),
-    ("chemflow.fe.gromacs.alanine_scan.workflow", "add_alanine_scan_parser"),
+    ("alchemforge.gromacs.rbfe.workflow", "add_ligand_rbfe_parser"),
+    ("alchemforge.gromacs.rbfe.prep_cli", "add_rbfe_prep_parser"),
+    ("alchemforge.gromacs.abfe.workflow", "add_abfe_gromacs_parser"),
+    ("alchemforge.gromacs.septop.workflow", "add_septop_gromacs_parser"),
+    ("alchemforge.gromacs.resFEP.workflow", "add_resfep_parser"),
+    ("alchemforge.gromacs.alanine_scan.workflow", "add_alanine_scan_parser"),
     # PROTAC + environment setup
     ("chemflow.cli.protac", "add_protac_parser"),
     ("chemflow.cli.fe_env", "add_fe_env_parser"),
@@ -42,12 +42,13 @@ _SUBCOMMANDS = [
     ("chemflow.cli.boltz_env", "add_boltz_env_parser"),
     ("chemflow.cli.chai_env", "add_chai_env_parser"),
     ("chemflow.cli.diffdock_env", "add_diffdock_env_parser"),
+    ("chemflow.cli.gnina_env", "add_gnina_env_parser"),
+    ("chemflow.cli.pymol_env", "add_pymol_env_parser"),
     ("chemflow.cli.alchemfold", "add_alchemfold_parser"),
     ("chemflow.cli.gmx_env", "add_gmx_env_parser"),
     ("chemflow.cli.rosetta_env", "add_rosetta_env_parser"),
     ("chemflow.cli.reinvent_env", "add_reinvent_env_parser"),
     ("chemflow.cli.list_available", "add_list_available_parser"),
-    ("chemflow.cli.vendor_3dmol", "add_vendor_3dmol_parser"),
 ]
 
 

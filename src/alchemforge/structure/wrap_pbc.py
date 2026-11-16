@@ -70,7 +70,7 @@ _LIPID_RESNAMES = {
     "DPPG", "DPPS", "DOPC", "DOPE", "DOPS", "DOPG", "DMPC", "DMPE", "DLPC",
     "DSPC", "DSPE", "SOPC", "SAPC", "SAPE", "SAPI", "PLPC", "PLPE", "PSM",
     "SSM", "CHL1", "CHOL", "CHL", "CHO", "PA", "PC", "PE", "PG", "PS", "PI",
-    "OL", "PX", "SM",
+    "OL", "PX", "SM", "POP",
 }
 
 

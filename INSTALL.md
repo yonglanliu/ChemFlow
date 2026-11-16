@@ -201,6 +201,8 @@ chemflow fe-env install                 # AlchemForge (OpenFE + GROMACS/PMX)
 chemflow boltz-env install              # Boltz-2 co-folding / docking (+ GPU kernels)
 chemflow chai-env install               # Chai-1 co-folding / docking
 chemflow diffdock-env install           # DiffDock-L blind docking (+ its repo)
+chemflow gnina-env install              # GNINA CNN docking (+ its static binary)
+chemflow pymol-env install              # PyMOL viewer for docked poses
 chemflow rosetta-env install            # Rosetta + PyRosetta
 
 # add --cuda <ver> for a GPU build, e.g.:
@@ -215,6 +217,70 @@ which writes each engine's input and collects its results, runs from the
 you never have to activate them. The older shared `chemflow alchemfold-env` is
 **deprecated**; it still works for existing setups but should not be used for a
 new install.
+
+**GNINA is the exception to the pattern**, because upstream publishes no conda
+or PyPI package. There are two editions, and **on HPC you want the second**.
+
+```bash
+chemflow gnina-env install                       # 1) release binary + this env
+module load apptainer                            # 2) container (RHEL/Rocky, HPC)
+chemflow gnina-env install --edition container
+```
+
+The **binary** edition downloads the ~2 GB release into `<ChemFlow root>/gnina`
+(`--dir` to put it elsewhere) and writes a wrapper that prepends the env's
+library directories to `LD_LIBRARY_PATH` for GNINA alone. That wrapper is
+needed because the binary is only "static" for its own code: it still links the
+CUDA 12 runtime (`libcudart.so.12`) and cuDNN 9 dynamically, so the env carries
+`cuda-cudart`, `cuda-libraries` and `cudnn>=9`. Note `cuda-version` alone is a
+*constraint* metapackage that installs no libraries, which is why the runtime
+packages are listed explicitly.
+
+The **container** edition pulls `docker://gnina/gnina` with
+apptainer/singularity and does not use the conda env at all. Prefer it on
+RHEL / Rocky / AlmaLinux — essentially every cluster, NIH Biowulf included —
+because the release is built on Ubuntu 22.04 and **glibc is forward-compatible
+only**, so the loader rejects it before it starts:
+
+```
+/lib64/libm.so.6: version `GLIBC_2.35' not found
+```
+
+No `LD_LIBRARY_PATH` setting or conda package can fix that; the image simply
+brings its own glibc, CUDA and cuDNN, and the host supplies only the GPU driver
+(`--nv`). Pull it on a login or data-transfer node — compute nodes have no
+internet.
+
+Either way the rest of ChemFlow is unchanged, because everything downstream
+invokes the same wrapper (`<dir>/gnina`) rather than the binary or the image.
+Check with `chemflow gnina-env status`, which reports the edition and, if GNINA
+will not start, explains whether the cause is a missing library or a glibc
+mismatch. `chemflow gnina-env gpu-test --dock` runs a few-second real docking.
+
+**Viewing poses: PyMOL, not an embedded canvas.** The docking page used to render
+poses in an in-app 3Dmol.js panel. That was replaced by a live PyMOL session, so
+you get selections, measurements, alignment and a session you can save. ChemFlow
+drives it over PyMOL's XML-RPC server (`pymol -R`, port 9123) and loads into the
+window you already have open, which means poses **accumulate** — click through a
+results list and compare them side by side without losing your orientation.
+
+Two editions are supported:
+
+```bash
+chemflow pymol-env install                     # open-source PyMOL from conda-forge
+chemflow pymol-env install --edition licensed --pymol /path/to/pymol
+```
+
+The licensed route installs nothing — it just records where your Incentive PyMOL
+is, leaving your licence, plugins and settings alone. A configured path always
+wins over the conda build. `chemflow pymol-env status` shows which one is in use
+and whether a session is live; `chemflow pymol-env show pose.sdf -r rec.pdb`
+pushes a pose from the command line.
+
+PyMOL needs a display: over SSH use `ssh -X` or a VNC desktop, otherwise the
+launch fails with a Qt/GLX error. Note that removing the 3Dmol panel does **not**
+remove the Qt WebEngine dependency — the Ketcher sketcher and the OpenFE network
+graph still use it.
 
 After installing Boltz-2, `chemflow boltz-env status` prints the path to put in
 a docking config (or just leave it — the sibling env named `boltz` is found

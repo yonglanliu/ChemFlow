@@ -146,10 +146,11 @@ def prefer_envs_for(conf) -> tuple[str, ...]:
     """Which sibling conda envs to search first for this run's engine binary.
 
     ONE ENV PER ENGINE: ``boltz`` (``chemflow boltz-env install``), ``chai``
-    (``chemflow chai-env install``) and ``diffdock`` (``chemflow diffdock-env
-    install``). The old shared ``alchemfold`` env is retired — the AlchemFold
-    CLI itself runs from the ``chemflow`` env — but it is kept as the last
-    fallback so existing installs keep working.
+    (``chemflow chai-env install``), ``diffdock`` (``chemflow diffdock-env
+    install``) and ``gnina`` (``chemflow gnina-env install``). The old shared
+    ``alchemfold`` env is retired — the AlchemFold CLI itself runs from the
+    ``chemflow`` env — but it is kept as the last fallback so existing installs
+    keep working.
     """
     engine = str(getattr(conf, "engine", "boltz") or "boltz").lower()
     if engine.startswith("boltz"):
@@ -158,6 +159,8 @@ def prefer_envs_for(conf) -> tuple[str, ...]:
         return ("chai", "alchemfold")
     if engine == "diffdock":
         return ("diffdock", "alchemfold")
+    if engine == "gnina":
+        return ("gnina", "alchemfold")
     return ("alchemfold",)
 
 

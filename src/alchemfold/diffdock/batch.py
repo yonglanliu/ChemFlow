@@ -99,6 +99,12 @@ def run_library(conf, library: list[dict], *, dry_run: bool = False) -> int:
           f"samples/ligand={engine.samples_per_complex(conf)}, "
           f"inference_steps={getattr(conf, 'diffdock_inference_steps', 20)}")
     print(f"Running (in {cwd}): {' '.join(shlex.quote(c) for c in cmd)}")
+    try:
+        from hpc.gpu import gpu_used_summary
+
+        print(gpu_used_summary(conf), flush=True)
+    except Exception:
+        pass
     if dry_run:
         return 0
 

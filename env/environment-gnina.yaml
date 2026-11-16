@@ -1,0 +1,80 @@
+name: gnina
+
+# GNINA — molecular docking with CNN scoring (a fork of smina / AutoDock Vina).
+#
+# GNINA is NOT a conda or PyPI package, so ChemFlow installs it one of TWO ways, and
+# THIS FILE IS ONLY NEEDED FOR THE FIRST:
+#
+#   1) binary  (default)  — the upstream release binary + this env.
+#          chemflow gnina-env install
+#      The release is built on Ubuntu 22.04. It only runs on a host whose glibc is at
+#      least as new (2.35+): Ubuntu 22.04/24.04, Debian 12, a modern workstation.
+#      This env then supplies what that "static" binary still links DYNAMICALLY —
+#      the CUDA 12 runtime and cuDNN 9 — via the wrapper the installer writes.
+#
+#   2) container          — the GNINA image run with apptainer/singularity.
+#          module load apptainer      # on HPC
+#          chemflow gnina-env install --edition container
+#      THIS ENV IS NOT USED AT ALL in that mode, and is not created. The image carries
+#      its own glibc, CUDA and cuDNN; the host only provides the GPU driver (--nv).
+#
+# WHICH ONE: on RHEL / Rocky / AlmaLinux — i.e. essentially every HPC cluster, including
+# NIH Biowulf — use the CONTAINER. glibc is forward-compatible only, so the Ubuntu-built
+# binary is rejected by the loader before it starts:
+#     /lib64/libm.so.6: version `GLIBC_2.35' not found
+# No LD_LIBRARY_PATH setting and no conda package can fix that; only a newer glibc can,
+# which is exactly what the container provides.
+#
+# Ligand prep (embedding library SMILES in 3D) runs in the *chemflow* env, not here, so
+# the RDKit/Open Babel below are a convenience for scripting against this env directly.
+#
+# NOTE ON SIZE: the release binary is ~2 GB (the CNN weights are baked in); the container
+# image is comparable. `--dir <big disk>` keeps either off a small HOME quota.
+#
+# NOTE ON GPU: GNINA runs on CPU too — it is a Vina-family search — just much more slowly
+# for the CNN steps. `--no_gpu` / `gnina_no_gpu: true` forces CPU; on a CPU-only host
+# `cnn_scoring: none` gives plain Vina/Vinardo docking at full speed.
+
+channels:
+  - conda-forge
+
+dependencies:
+  # Python 3.11: ChemFlow needs >=3.11, so `chemflow gnina-env install` can link chemflow
+  # into this env (pip install -e --no-deps), exactly like the boltz/chai/diffdock envs.
+  - python=3.11
+  - pip
+  # Build support for the editable chemflow link (--no-build-isolation).
+  - setuptools>=80
+  - wheel
+
+  # The C++ runtime the release binary expects on enterprise-Linux clusters.
+  - libgcc-ng>=12
+  - libstdcxx-ng>=12
+
+  # --- what the "binary" edition actually needs from this env ---------------------
+  # The release binary is only static for its own code: it still links the CUDA runtime
+  # and cuDNN dynamically, and the host copies are usually the wrong major version.
+  #
+  # cuDNN 9: the build links libcudnn.so.9; a cuDNN 8 host cannot start it.
+  - cudnn>=9,<10
+  # CUDA 12 runtime. `cuda-version` alone is only a CONSTRAINT metapackage — it installs
+  # no libraries, which is why an env with just cuda-version + cudnn still dies with
+  # "libcudart.so.12: cannot open shared object file".
+  #   cuda-cudart    -> libcudart.so.12 itself
+  #   cuda-libraries -> the rest of the runtime set (cuBLAS, cuFFT, cuRAND, cuSOLVER,
+  #                     cuSPARSE, NVRTC ...). GNINA 1.3 runs its CNNs on Torch, so it
+  #                     needs cuBLAS as well as cudart; pulling the metapackage avoids
+  #                     discovering each missing library one error at a time.
+  - cuda-version=12.*
+  - cuda-cudart
+  - cuda-libraries
+
+  # --- ligand / receptor preparation ---------------------------------------------
+  - "rdkit>=2023.09"     # 3D embedding + protonation of library SMILES
+  - openbabel>=3.1       # format conversion, PDB -> PDBQT, fallback 3D builder
+  - "numpy<2"
+  - pandas
+  - pyyaml
+  - tqdm
+  - requests             # the installer downloads the release binary through this env too
+  - biopython            # receptor chain/residue handling for pocket boxes

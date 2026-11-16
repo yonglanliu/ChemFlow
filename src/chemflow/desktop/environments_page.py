@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from chemflow.desktop.widgets.forms import Card, PageHeader, action_button
+from chemflow.desktop.widgets.forms import Card, PageHeader, PathField, action_button
 
 
 @dataclass
@@ -38,7 +38,16 @@ class _EnvSpec:
     path_flag: str = ""         # optional folder option, e.g. "--dir"
     path_label: str = ""
     path_default: str = ""
+    path_mode: str = "directory"   # PathField mode: "directory" for install folders,
+                                   # "file" for an existing executable (licensed PyMOL)
+    path_placeholder: str = ""
+    path_tooltip: str = ("Where the code is cloned (put it on a disk with room — /data, "
+                         "not HOME quota).")
     warmup: bool = False        # offer a "Warm-up" button (`<key> warmup`)
+    # Extra buttons beyond Install / Preview / Check, as
+    # (label, subcommand, tooltip, pass_path). ``pass_path`` adds the card's path option
+    # to that subcommand — only set it for subcommands that actually accept the flag.
+    actions: list[tuple[str, str, str, bool]] = field(default_factory=list)
 
 
 def _default_diffdock_dir() -> str:
@@ -49,6 +58,16 @@ def _default_diffdock_dir() -> str:
         if (parent / "env" / "environment-diffdock.yaml").is_file():
             return str(parent / "DiffDock")
     return "~/DiffDock"
+
+
+def _default_gnina_dir() -> str:
+    """<ChemFlow root>/gnina — a sibling of src/, so the ~2 GB binary avoids HOME."""
+    from pathlib import Path
+
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "env" / "environment-gnina.yaml").is_file():
+            return str(parent / "gnina")
+    return "~/gnina"
 
 
 ENVIRONMENTS = [
@@ -81,6 +100,54 @@ ENVIRONMENTS = [
         path_flag="--dir", path_label="DiffDock folder:", path_default=_default_diffdock_dir(),
         extra=[("--profile repo", "Use DiffDock's own environment.yml (older torch)")],
         warmup=True),
+    _EnvSpec(
+        "gnina-env", "GNINA — CNN docking (own env + binary)",
+        "GNINA (a smina / AutoDock Vina fork with convolutional-neural-network scoring) "
+        "in its OWN env. There is no conda package, so there are two routes. Default: "
+        "download the ~2 GB release binary and wrap it with the env's CUDA 12 runtime "
+        "and cuDNN 9, which the 'static' binary still links dynamically. "
+        "ON HPC TICK 'Container' INSTEAD: the release binary is built on Ubuntu 22.04 "
+        "(glibc 2.35) and glibc is forward-compatible only, so on RHEL/Rocky it dies "
+        "with 'GLIBC_2.35 not found' — a container carries its own glibc, CUDA and "
+        "cuDNN and needs only the GPU driver (apptainer/singularity must be on PATH; "
+        "`module load apptainer` first). Set the folder below to a disk with room. "
+        "Re-running Install repairs things WITHOUT re-downloading. Then pick engine "
+        "'GNINA' on the AI docking page, or use it as the active-learning oracle. "
+        "Check prints the edition, the version, and explains any startup failure.",
+        default_env="gnina", gpu=True, recreate=True, cuda_default="12.8",
+        path_flag="--dir", path_label="GNINA folder:", path_default=_default_gnina_dir(),
+        path_mode="directory",
+        path_tooltip="Where the binary or container image is stored. Put it on a disk "
+                     "with room — /data or scratch, not a small HOME quota.",
+        extra=[("--edition container",
+                "Container (apptainer/singularity) — required on RHEL/Rocky HPC"),
+               ("--no-env", "Binary only, skip the env (then nothing supplies CUDA/cuDNN)")]),
+    _EnvSpec(
+        "pymol-env", "PyMOL — interactive pose viewer",
+        "PyMOL is where docked poses are opened: the docking page's 'Open in PyMOL' button "
+        "pushes each pose into a LIVE session (started automatically), so poses accumulate "
+        "and you can align, measure and compare them without losing your view. "
+        "Two editions: leave the box below unticked to install the free open-source build "
+        "from conda-forge, or tick it if you already have a licensed (Incentive) PyMOL — "
+        "then nothing is installed, ChemFlow just records the path you give and your "
+        "licence, plugins and settings are left alone. Check shows which PyMOL is in use "
+        "and whether a session is live; Launch starts one now. Needs a display: over SSH "
+        "use 'ssh -X' or a VNC desktop.",
+        default_env="pymol", gpu=False, recreate=True, status_env=False,
+        extra=[("--edition licensed",
+                "I have a licensed PyMOL — register it, install nothing")],
+        path_flag="--pymol", path_label="Licensed PyMOL binary (optional):",
+        path_default="", path_mode="file",
+        path_placeholder="Browse to an existing PyMOL executable — or a PyMOL.app bundle "
+                         "on macOS; leave empty to auto-detect on PATH",
+        path_tooltip="Full path to an existing PyMOL executable, used with the licensed "
+                     "option. Leave empty to auto-detect it on PATH. On macOS you can "
+                     "select /Applications/PyMOL.app itself — ChemFlow resolves the "
+                     "executable inside the bundle for you.",
+        actions=[("Launch", "launch", "Start the interactive PyMOL session now "
+                                      "(pymol -R). The docking page starts it on demand "
+                                      "too, so this is only for checking it works.", True),
+                 ("Stop", "stop", "Quit the running PyMOL session.", False)]),
     _EnvSpec(
         "rosetta-env", "Rosetta — PROTAC docking",
         "Classic Rosetta C++ apps (rosetta_scripts, docking_protocol, molfile_to_params) "
@@ -155,8 +222,12 @@ class EnvironmentsPage(QWidget):
         if spec.path_flag:
             prow = QHBoxLayout()
             prow.addWidget(QLabel(spec.path_label))
-            path = QLineEdit(spec.path_default)
-            path.setToolTip("Where the code is cloned (put it on a disk with room — /data, not HOME quota).")
+            # A browsable field, not a bare text box: these are real paths on disk and
+            # typing an executable path by hand is the easiest way to get this wrong.
+            path = PathField(spec.path_placeholder or spec.path_label, mode=spec.path_mode)
+            if spec.path_default:
+                path.setText(spec.path_default)
+            path.setToolTip(spec.path_tooltip)
             prow.addWidget(path, 1)
             state["path"] = path
             card.body.addLayout(prow)
@@ -177,9 +248,26 @@ class EnvironmentsPage(QWidget):
                             "Needs internet — run on a login/data node.")
             warm.clicked.connect(lambda _=False, s=spec, st=state: self._warmup(s, st))
             buttons.addWidget(warm)
+        for label, subcommand, tooltip, pass_path in spec.actions:
+            button = action_button(label)
+            button.setToolTip(tooltip)
+            button.clicked.connect(
+                lambda _=False, s=spec, st=state, c=subcommand, p=pass_path:
+                    self._action(s, st, c, p))
+            buttons.addWidget(button)
         buttons.addStretch()
         card.body.addLayout(buttons)
         return card
+
+    def _action(self, spec: _EnvSpec, state: dict, subcommand: str, pass_path: bool) -> None:
+        """Run `chemflow <key> <subcommand>` for one of the card's extra buttons."""
+        if self._console is None:
+            return
+        argv = [spec.key, subcommand]
+        if pass_path and spec.path_flag and state.get("path") is not None \
+                and state["path"].text().strip():
+            argv += [spec.path_flag, state["path"].text().strip()]
+        self._console.run(argv)
 
     def _install_argv(self, spec: _EnvSpec, state: dict, dry: bool) -> list[str]:
         argv = [spec.key, "install", "--env", state["env"].text().strip() or spec.default_env]

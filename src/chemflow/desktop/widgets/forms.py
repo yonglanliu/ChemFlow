@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSlider,
     QSpinBox,
     QTextBrowser,
     QVBoxLayout,
@@ -36,10 +37,7 @@ class NoScrollComboBox(QComboBox):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def wheelEvent(self, event):  # noqa: N802 (Qt signature)
-        if self.hasFocus():
-            super().wheelEvent(event)
-        else:
-            event.ignore()
+        event.ignore()   # never change the value by wheel; the page scrolls instead
 
 
 class NoScrollSpinBox(QSpinBox):
@@ -48,10 +46,7 @@ class NoScrollSpinBox(QSpinBox):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def wheelEvent(self, event):  # noqa: N802 (Qt signature)
-        if self.hasFocus():
-            super().wheelEvent(event)
-        else:
-            event.ignore()
+        event.ignore()
 
 
 class NoScrollDoubleSpinBox(QDoubleSpinBox):
@@ -60,10 +55,16 @@ class NoScrollDoubleSpinBox(QDoubleSpinBox):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def wheelEvent(self, event):  # noqa: N802 (Qt signature)
-        if self.hasFocus():
-            super().wheelEvent(event)
-        else:
-            event.ignore()
+        event.ignore()
+
+
+class NoScrollSlider(QSlider):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event):  # noqa: N802 (Qt signature)
+        event.ignore()
 
 
 

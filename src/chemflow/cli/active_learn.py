@@ -1,7 +1,7 @@
 """``chemflow active-learn`` — active-learning virtual screening driver.
 
     chemflow active-learn generate -o al.yaml     # write a commented config
-    chemflow active-learn run al.yaml [--dry-run]  # run the loop (Glide oracle + Chemprop)
+    chemflow active-learn run al.yaml [--dry-run]  # run the loop (docking oracle + Chemprop)
 """
 
 from __future__ import annotations
@@ -49,19 +49,46 @@ seed_pool: 0                    # oversample the diverse/scaffold pick draws fro
 seed_actives: ""               # optional SMILES file of known binders to warm-start the seed
 
 # --- Oracle (docking) ------------------------------------------------------
-oracle: glide                   # glide | vsw | vina | custom
-receptor: "grid.zip"            # Glide grid .zip  (for vina: receptor .pdbqt)
+oracle: glide                   # glide | vsw | vina | gnina | diffdock | custom
+receptor: "grid.zip"            # Glide grid .zip  (vina: receptor .pdbqt; gnina/diffdock: receptor .pdb)
 modules: []                     # `module load` these before the oracle, e.g.
                                 #   [schrodinger]           # Glide / VSW
                                 #   [autodock-vina, openbabel]  # Vina
+                                #   []                      # gnina needs none (own env)
 # Enamine REAL is raw SMILES, so the oracle wrapper must run LIGAND PREP then dock.
 # Built-in wrappers (you provide the script): read the batch .smi (SMILES<TAB>id),
 # prep + dock against {receptor}, and WRITE {out} as CSV 'id,score':
-#   glide -> glide_dock.sh {batch} {receptor} {out}   # LigPrep -> Glide SP/XP
+#   glide -> glide_dock.sh {batch} {receptor} {out}   # LigPrep -> Glide SP
 #   vsw   -> vsw_dock.sh   {batch} {receptor} {out}   # Schrodinger VSW (prep + HTVS->SP->XP)
 #   vina  -> vina_dock.sh  {batch} {receptor} {out}   # Meeko/OpenBabel -> Vina
+# GNINA is the exception — no script to write. ChemFlow drives it directly
+# (RDKit 3D prep + one batched CNN-scored docking call per round):
+#   gnina -> chemflow alchemfold dock-batch --engine gnina ... {options}
+# Install it once with `chemflow gnina-env install`.
+# DiffDock-L works the same way (no box needed, just a receptor .pdb):
+#   diffdock -> chemflow alchemfold dock-batch --engine diffdock ... {options}
+# but its score is POSE CONFIDENCE, not affinity — better as the `gate:` below, or
+# as a pose source for a later gnina 'score' pass over oracle_diffdock/poses.
 # Override with a full custom command here (leave empty to use the built-in):
 oracle_command: ""
+# Extra flags spliced into a built-in template's {options}.
+# REQUIRED for gnina: it needs a BOX on top of the receptor.
+# oracle_options: "--gnina-autobox-ligand crystal_ligand.sdf --gnina-exhaustiveness 8"
+#   Useful gnina options:
+#     --gnina-autobox-ligand F  box from a crystal/reference ligand (recommended)
+#     --gnina-center X,Y,Z --gnina-size X,Y,Z   explicit box instead
+#     --gnina-cnn-scoring none|rescore|refinement   none = fastest (plain Vina),
+#                               rescore = default, refinement = ~10x slower
+#     --gnina-cnn fast          a faster CNN for very large libraries
+#     --gnina-metric cnn_affinity|cnn_score|affinity   which number becomes 'score'
+oracle_options: ""
+
+# !! SCORE DIRECTION !! GNINA's default metric is CNNaffinity, where HIGHER is
+# better — the opposite of a Glide/Vina energy. With oracle: gnina you almost
+# always want `lower_is_better: false` above, or acquisition will spend every
+# round chasing the WORST compounds in the library. (Alternatively keep
+# lower_is_better: true and set --gnina-metric affinity, the kcal/mol energy.)
+# The loop prints a warning if this looks inconsistent.
 
 # --- Multi-oracle (multi-fidelity) — OPTIONAL ------------------------------
 # Instead of the single oracle above, list several oracles, each with its OWN
@@ -70,6 +97,7 @@ oracle_command: ""
 # next. Each oracle docks the SAME batch and writes {out} as CSV 'id,score'.
 # (If `oracles:` is set it takes precedence over the single `oracle:` above.)
 #   boltz2 -> ML co-fold affinity (AlchemFold); its `receptor` is a protein FASTA.
+#   gnina  -> CNN docking; its `receptor` is a PDB and `options` must carry a box.
 # oracles:
 #   - name: glide
 #     receptor: grid.zip
@@ -77,6 +105,11 @@ oracle_command: ""
 #     lower_is_better: true
 #     modules: [schrodinger]
 #     command: ""                 # empty -> glide_dock.sh {batch} {receptor} {out}
+#   - name: gnina
+#     receptor: receptor.pdb
+#     metric: gnina_cnn_affinity
+#     lower_is_better: false      # CNNaffinity: higher = tighter
+#     options: "--gnina-autobox-ligand crystal_ligand.sdf --gnina-cnn-scoring rescore"
 #   - name: boltz2
 #     receptor: target.fasta
 #     metric: pIC50

@@ -149,7 +149,7 @@ cuda` is needed; only the cluster's NVIDIA driver must be present on the node.
 
 ## 4. Run GROMACS/PMX RBFE
 
-Same env, same config flow (see `src/chemflow/fe/gromacs/rbfe/README.md`):
+Same env, same config flow (see `src/alchemforge/gromacs/rbfe/README.md`):
 
 ```bash
 conda activate alchemforge

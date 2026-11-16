@@ -1,7 +1,7 @@
 """Qt-free config core for the OpenFE ABFE workflow page.
 
 Mirrors AlchemForge's OpenFE ABFE setup (the single YAML consumed by
-``chemflow.fe.openfe.abfe.create_json``). ABFE decouples ONE ligand, so there is
+``alchemforge.openfe.abfe.create_json``). ABFE decouples ONE ligand, so there is
 no perturbation network — the workflow is charge → system (soluble or membrane)
 → restraints → FEP (alchemical + per-leg lambda schedules) → job. No OpenMM /
 OpenFE / Qt imports, so it is fully testable.

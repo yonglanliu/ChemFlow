@@ -117,7 +117,14 @@ def _template_entries(conf) -> list[dict] | None:
         if not cif:
             continue
         # Absolute: the engine runs from the job folder, not the config's folder.
-        entry: dict = {"cif": str(Path(cif).expanduser().resolve())}
+        # Boltz only accepts a clean mmCIF under `cif:` (a PDB there, or a CIF without an
+        # entity sequence, makes it skip the input silently). PDBs are converted into
+        # <job>/templates/ with a Boltz-safe CIF writer.
+        from alchemfold.boltz.template_prep import prepare_template
+
+        path = prepare_template(cif, getattr(conf, "workdir", "."),
+                                getattr(template, "keep_chains", None))
+        entry: dict = {"cif": str(path)}
         chain_ids = _as_id_list(getattr(template, "chain_id", None))
         if chain_ids:
             entry["chain_id"] = chain_ids

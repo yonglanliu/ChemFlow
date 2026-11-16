@@ -34,8 +34,8 @@ _DEFAULTS = {
     "library": "custom",                # enamine_real | zinc20 | custom (see _LIBRARY_PRESETS)
     "library_shards": "shards/*.smi",   # id<TAB>smiles per line (gz ok via your cmds)
     "rounds": 5,
-    "seed_size": 2000,
-    "batch_size": 2000,
+    "seed_size": 10000,
+    "batch_size": 10000,
     "strategy": "ucb",                  # greedy | ucb | thompson | random
     "kappa": 1.0,
     "lower_is_better": True,            # docking score: more negative = better
@@ -50,14 +50,19 @@ _DEFAULTS = {
     "seed_pool": 0,                     # oversample the diverse/scaffold pick draws from (0 = ~20x seed_size)
     "seed_actives": "",                 # optional SMILES file of known binders to force into the seed
     # --- Oracle (docking) ---
-    "oracle": "glide",                  # glide | vina | custom
-    "receptor": "",                     # Glide grid .zip, or Vina receptor .pdbqt
+    "oracle": "glide",                  # glide | vina | vsw | boltz2 | gnina | custom
+    "receptor": "",                     # Glide grid .zip, Vina .pdbqt, or a receptor .pdb (gnina)
     "modules": [],                      # `module load` these before the oracle (HPC lmod)
     # Command templates. Placeholders in {braces} are filled each round:
-    #   oracle:  {batch} .smi, {receptor}, {out} csv the wrapper must write (id,score)
+    #   oracle:  {batch} .smi, {receptor}, {out} csv the wrapper must write (id,score),
+    #            plus {workdir} (a per-oracle scratch folder) and {options}
     #   train:   {labels} cumulative id,score csv, {model} output model dir
     #   predict: {model}, {library} shard glob, {out} csv (id,pred[,sigma])
     "oracle_command": "",               # empty → use the built-in template for `oracle`
+    # Extra flags spliced into a built-in template's {options}. REQUIRED for the gnina
+    # oracle, which needs a box, e.g.
+    #   oracle_options: "--gnina-autobox-ligand crystal.sdf --gnina-exhaustiveness 8"
+    "oracle_options": "",
     "train_command": "chemflow train chemprop {config}",
     "train_config": "",                 # chemprop config.toml (positional) -> {config}; point its dataset at labels.csv
     "predict_command": "chemflow predict --model {model} --library {library} --out {out} --uncertainty",
@@ -83,9 +88,14 @@ GATE_METRIC = "diffdock_confidence"     # labels.csv column holding the DiffDock
 # Built-in oracle wrapper contracts (you provide the wrapper scripts): each reads
 # the batch .smi (SMILES<TAB>id), runs **ligand preparation then docking**, and
 # writes {out} as CSV 'id,score'. Enamine REAL is raw SMILES, so prep is required.
-#   - glide : LigPrep -> Glide SP/XP
+#   - glide : LigPrep -> Glide SP
 #   - vina  : Meeko/OpenBabel -> pdbqt -> AutoDock Vina
 #   - vsw   : Schrodinger Virtual Screening Workflow (LigPrep + HTVS->SP->XP in one)
+#
+# `gnina` is the exception: it needs no wrapper script, because ChemFlow drives GNINA
+# itself (RDKit 3D prep + one batched docking call). Its {options} come from the config's
+# `oracle_options` (or a per-oracle `options:`) and MUST carry a box, e.g.
+#   oracle_options: "--gnina-autobox-ligand crystal.sdf --gnina-exhaustiveness 8"
 _BUILTIN_ORACLE = {
     "glide": "glide_dock.sh {batch} {receptor} {out}",
     "vina": "vina_dock.sh {batch} {receptor} {out}",
@@ -93,7 +103,23 @@ _BUILTIN_ORACLE = {
     # ML co-folding affinity (AlchemFold / Boltz-2): {receptor} is the protein
     # sequence/FASTA; the wrapper co-folds each ligand and writes id,score (pIC50).
     "boltz2": "boltz2_screen.sh {batch} {receptor} {out}",
+    # GNINA CNN docking, run directly by ChemFlow — no wrapper script needed.
+    # NOTE: the default score is CNNaffinity, where HIGHER is better, so a gnina
+    # oracle normally wants `lower_is_better: false`.
+    "gnina": ("chemflow alchemfold dock-batch --engine gnina --ligands {batch} "
+              "--receptor {receptor} --out {out} --workdir {workdir} {options}"),
+    # DiffDock-L, also run directly. Its score is the pose CONFIDENCE (higher = better),
+    # NOT an affinity — it says "this pose looks right", not "this compound binds". It is
+    # usually better used as the cheap `gate:` than as the primary oracle; as an oracle it
+    # earns its place in a multi-oracle run, or as a pose source for a later GNINA rescore
+    # (its poses land in <round>/oracle_diffdock/poses).
+    "diffdock": ("chemflow alchemfold dock-batch --engine diffdock --ligands {batch} "
+                 "--receptor {receptor} --out {out} --workdir {workdir} {options}"),
 }
+
+# Oracles whose score is a maximisation target, unlike every classical docking energy.
+# Used to warn when the config says otherwise.
+_HIGHER_IS_BETTER_ORACLES = {"gnina", "boltz2", "diffdock"}
 
 # Library presets: pick a vendor to get its default shard glob + column layout, or
 # "custom" to use the explicit library_shards / smiles_column / id_column you set.
@@ -292,19 +318,42 @@ def _parse_oracles(conf: dict) -> list[dict]:
                 "lower_is_better": bool(o.get("lower_is_better", conf.get("lower_is_better", True))),
                 "modules": list(o.get("modules") or []),
                 "command": (o.get("command") or "").strip(),
+                "options": (o.get("options") or conf.get("oracle_options") or "").strip(),
             })
     elif isinstance(raw, list) and raw:
         for name in raw:
             specs.append({"name": str(name).lower(), "receptor": conf.get("receptor", ""),
                           "metric": "score", "lower_is_better": bool(conf.get("lower_is_better", True)),
-                          "modules": list(conf.get("modules") or []), "command": ""})
+                          "modules": list(conf.get("modules") or []), "command": "",
+                          "options": (conf.get("oracle_options") or "").strip()})
     if not specs:
         specs.append({"name": str(conf.get("oracle", "glide")).lower(),
                       "receptor": conf.get("receptor", ""), "metric": "score",
                       "lower_is_better": bool(conf.get("lower_is_better", True)),
                       "modules": list(conf.get("modules") or []),
-                      "command": (conf.get("oracle_command") or "").strip()})
+                      "command": (conf.get("oracle_command") or "").strip(),
+                      "options": (conf.get("oracle_options") or "").strip()})
+    _warn_on_score_direction(specs)
     return specs
+
+
+def _warn_on_score_direction(specs: list[dict]) -> None:
+    """Catch the easiest way to silently invert an active-learning run.
+
+    Every classical docking oracle reports an energy where LOWER is better, so
+    ``lower_is_better`` defaults to true. GNINA's CNNaffinity and Boltz-2's pIC50 are the
+    opposite. Getting this wrong does not crash — it just optimises for the worst
+    compounds in the library for however many rounds the job lasts, so it is worth a loud
+    warning rather than a silent default.
+    """
+    for spec in specs:
+        if spec["name"] in _HIGHER_IS_BETTER_ORACLES and spec["lower_is_better"]:
+            print(f"WARNING: oracle '{spec['name']}' reports a score where HIGHER is better "
+                  f"(GNINA CNNaffinity / Boltz-2 pIC50 / DiffDock confidence), but "
+                  f"lower_is_better is true. Acquisition will chase the WORST compounds. "
+                  f"Set lower_is_better: false (or switch the metric, e.g. "
+                  f"--gnina-metric affinity for kcal/mol).",
+                  flush=True)
 
 
 def _oracle_command_for(spec: dict) -> str:
@@ -653,7 +702,9 @@ def run_loop(config_path, *, dry_run: bool = False) -> int:
                 print(f"  round {rnd} {spec['name']} already scored — reusing {scores_csv.name}")
             else:
                 cmd = _oracle_command_for(spec).format(
-                    batch=oracle_batch, receptor=spec.get("receptor", ""), out=scores_csv)
+                    batch=oracle_batch, receptor=spec.get("receptor", ""), out=scores_csv,
+                    workdir=rdir / f"oracle_{spec['name']}",
+                    options=spec.get("options", ""))
                 _run(cmd, dry_run=dry_run, modules=spec.get("modules") or [])
             if not dry_run and scores_csv.exists():
                 returned = _read_scores(scores_csv)

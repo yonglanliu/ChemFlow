@@ -2,7 +2,7 @@
 
 These are deliberately free of any workflow policy — no config keys, no
 opinions about what counts as fatal. The OpenFE preflight
-(:mod:`chemflow.fe.openfe.utils.system_preflight`) layers that on top, and anything
+(:mod:`alchemforge.openfe.utils.system_preflight`) layers that on top, and anything
 else that needs to sanity-check a built system can reuse these directly.
 
 Only OpenMM and NumPy are needed; nothing here imports RDKit or OpenFE.

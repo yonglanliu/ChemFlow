@@ -99,15 +99,13 @@ class ConstraintsDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Constraints & templates")
+        self.setWindowTitle("Constraints")
         self.setMinimumWidth(620)
         outer = QVBoxLayout(self)
         outer.setSpacing(10)
 
-        outer.addWidget(_muted(
-            "Optional ways to steer the prediction. All of these are Boltz-2 features; "
-            "Chai-1 supports only the pocket (as contact restraints) and DiffDock-L none "
-            "of them."))
+        self._intro = _muted("")
+        outer.addWidget(self._intro)
 
         # --- binding-site pocket ----------------------------------------
         self.pocket_group = QGroupBox("Binding pocket")
@@ -115,11 +113,18 @@ class ConstraintsDialog(QDialog):
         self.pocket_group.setChecked(False)
         pocket_layout = QVBoxLayout(self.pocket_group)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Binder:"))
+        # Binder / max-distance / force are co-folding concepts: GNINA turns the contacts
+        # into a hard search BOX and has no binder chain and no steering potential, so
+        # those three are hidden for it rather than shown greyed-out.
+        self._pocket_binder_box = QWidget()
+        binder_row = QHBoxLayout(self._pocket_binder_box)
+        binder_row.setContentsMargins(0, 0, 0, 0)
+        binder_row.addWidget(QLabel("Binder:"))
         self.pocket_binder = QLineEdit("L")
         self.pocket_binder.setFixedWidth(48)
         self.pocket_binder.setToolTip("Ligand id (chain) that binds the pocket.")
-        row.addWidget(self.pocket_binder)
+        binder_row.addWidget(self.pocket_binder)
+        row.addWidget(self._pocket_binder_box)
         row.addWidget(QLabel("Contacts:"))
         self.pocket_contacts = QLineEdit()
         self.pocket_contacts.setPlaceholderText("pocket residues, e.g. A:123, A:145")
@@ -128,18 +133,22 @@ class ConstraintsDialog(QDialog):
             "numbers use the first protein chain). Numbering must match the sequence. "
             "On a ligand chain an atom name may be used instead of an index.")
         row.addWidget(self.pocket_contacts, 1)
-        row.addWidget(QLabel("Max dist (Å):"))
+        self._pocket_dist_box = QWidget()
+        dist_row = QHBoxLayout(self._pocket_dist_box)
+        dist_row.setContentsMargins(0, 0, 0, 0)
+        dist_row.addWidget(QLabel("Max dist (Å):"))
         self.pocket_max_distance = QLineEdit("6.0")
         self.pocket_max_distance.setFixedWidth(52)
-        row.addWidget(self.pocket_max_distance)
+        dist_row.addWidget(self.pocket_max_distance)
+        row.addWidget(self._pocket_dist_box)
         pocket_layout.addLayout(row)
         self.pocket_force = QCheckBox("Enforce with a steering potential")
         self.pocket_force.setToolTip(
             "Off: the pocket is a soft feature the model may ignore. On: a potential "
             "pushes the ligand into those contacts during diffusion.")
         pocket_layout.addWidget(self.pocket_force)
-        pocket_layout.addWidget(_muted(
-            "Leave the residues blank to write a placeholder block you can edit in the YAML."))
+        self._pocket_note = _muted("")
+        pocket_layout.addWidget(self._pocket_note)
         outer.addWidget(self.pocket_group)
 
         # --- structural template ----------------------------------------
@@ -153,13 +162,16 @@ class ConstraintsDialog(QDialog):
             "reference structure (.cif / .pdb) — e.g. an experimental open-state model",
             mode="file")
         row.addWidget(self.template_file, 1)
-        row.addWidget(QLabel("Chains:"))
-        self.template_chains = QLineEdit()
+        row.addWidget(QLabel("Input chains:"))
+        self.template_chains = QLineEdit("A")   # default: the (single) input protein chain
         self.template_chains.setFixedWidth(110)
-        self.template_chains.setPlaceholderText("A,B,C,D")
+        self.template_chains.setPlaceholderText("e.g. A or A,B")
         self.template_chains.setToolTip(
-            "Which chains of THIS job to template, comma-separated. Blank = Boltz picks "
-            "the best matching chains.")
+            "Which chains of THIS job's input (A, B, …) to template, comma-separated "
+            "(default A = the single input protein chain). Clear it to let Boltz match "
+            "chains automatically; use A,B for a multi-chain input.\n"
+            "This is NOT the chain of the template file: pick that with the Chains box "
+            "next to Protein PDB (e.g. D).")
         row.addWidget(self.template_chains)
         template_layout.addLayout(row)
         row = QHBoxLayout()
@@ -184,6 +196,9 @@ class ConstraintsDialog(QDialog):
         outer.addWidget(self.template_group)
         self.template_threshold.setEnabled(False)
         self.template_force.toggled.connect(self.template_threshold.setEnabled)
+        # Default ON: a soft template is usually not enough to hold a conformation the model
+        # disprefers. Set after the connect so the threshold box is enabled to match.
+        self.template_force.setChecked(True)
 
         # --- pairwise contact restraints --------------------------------
         self.contact_group = QGroupBox("Contact restraints")
@@ -231,28 +246,66 @@ class ConstraintsDialog(QDialog):
         outer.addWidget(buttons)
 
     # -- engine gating ---------------------------------------------------
+    _INTRO = {
+        "boltz": "Optional ways to steer the prediction. Boltz-2 supports all of them.",
+        "chai": "Chai-1 supports only the binding pocket, which it writes as plain "
+                "contact restraints (no steering potential). The Boltz-2-only sections "
+                "are hidden.",
+        "gnina": "GNINA takes only the binding pocket, and uses it differently: the "
+                 "residues you list define the SEARCH BOX it docks inside — a hard "
+                 "boundary, not a soft restraint. Box padding is set on the page "
+                 "(“Padding Å”), not here.",
+        "diffdock": "DiffDock-L docks blind: it accepts none of these. Nothing to set.",
+    }
+    _POCKET_NOTE = {
+        "gnina": "Leave the residues blank to define the box another way instead "
+                 "(reference ligand, explicit centre/size, or whole receptor).",
+        "diffdock": "",
+    }
+
     def set_engine(self, engine: str, label: str) -> None:
-        """Enable only what ``engine`` supports (Boltz-2 has all of it)."""
+        """Show only what ``engine`` supports.
+
+        Sections that do not apply are HIDDEN rather than greyed out: a dialog that looks
+        identical for every engine implies the settings are shared, which is exactly the
+        confusion this avoids.
+        """
         is_boltz = engine == "boltz"
-        self.pocket_group.setEnabled(engine in {"boltz", "chai"})
+        is_gnina = engine == "gnina"
+        is_diffdock = engine == "diffdock"
+        cofolding = engine in {"boltz", "chai"}
+
+        self._intro.setText(self._INTRO.get(
+            engine, "Optional ways to steer the prediction."))
+        self._pocket_note.setText(self._POCKET_NOTE.get(
+            engine,
+            "Leave the residues blank to write a placeholder block you can edit in "
+            "the YAML."))
+        self._pocket_note.setVisible(bool(self._pocket_note.text()))
+
+        # Pocket: Boltz/Chai steer with it, GNINA builds its box from it, DiffDock
+        # cannot use it at all.
+        self.pocket_group.setVisible(not is_diffdock)
+        self.pocket_group.setEnabled(not is_diffdock)
+        if is_diffdock:
+            self.pocket_group.setChecked(False)
+        self.pocket_group.setTitle(
+            "Binding pocket → GNINA search box" if is_gnina else "Binding pocket")
+        # Binder chain, max-distance and the steering potential are co-folding concepts.
+        self._pocket_binder_box.setVisible(cofolding)
+        self._pocket_dist_box.setVisible(cofolding)
+        self.pocket_force.setVisible(is_boltz)
         self.pocket_force.setEnabled(is_boltz)
-        self.pocket_force.setToolTip(
-            "Off: the pocket is a soft feature the model may ignore. On: a potential "
-            "pushes the ligand into those contacts during diffusion."
-            if is_boltz else
-            f"Boltz-2 only — {label} writes the pocket as plain contact restraints.")
+        if not is_boltz:
+            self.pocket_force.setChecked(False)
+
+        # Templates / contact restraints / covalent bonds are Boltz-2 only.
         for group in (self.template_group, self.contact_group, self.bond_group):
+            group.setVisible(is_boltz)
             group.setEnabled(is_boltz)
             if not is_boltz:
                 group.setChecked(False)
-                group.setToolTip(f"Boltz-2 only — {label} has no equivalent.")
-            else:
-                group.setToolTip("")
-        if engine == "diffdock":
-            self.pocket_group.setChecked(False)
-            self.pocket_group.setToolTip("DiffDock-L docks blind — no pocket constraint.")
-        else:
-            self.pocket_group.setToolTip("")
+        self.adjustSize()
 
     # -- what the page needs ---------------------------------------------
     def summary(self) -> str:
@@ -274,7 +327,7 @@ class ConstraintsDialog(QDialog):
         rows = len(self.bonds_table.rows()) if self.bond_group.isChecked() else 0
         if rows:
             parts.append(f"{rows} covalent bond{'s' if rows != 1 else ''}")
-        return " · ".join(parts) if parts else "none set"
+        return " · ".join(parts)
 
     def argv(self, engine: str) -> list[str]:
         """CLI flags for ``alchemfold dock generate``.
@@ -282,17 +335,22 @@ class ConstraintsDialog(QDialog):
         Raises ``ValueError`` with a message meant for the page's status line.
         """
         argv: list[str] = []
-        if self.pocket_group.isChecked() and engine in {"boltz", "chai"}:
+        # GNINA belongs here too: its search box is built from these same contacts.
+        # Leaving it out silently dropped the pocket the user had entered.
+        if self.pocket_group.isChecked() and engine in {"boltz", "chai", "gnina"}:
             contacts = self.pocket_contacts.text().strip()
             if contacts:
                 argv += ["--pocket-contacts", contacts]
-                binder = self.pocket_binder.text().strip()
-                if binder:
-                    argv += ["--pocket-binder", binder]
-                distance = self.pocket_max_distance.text().strip()
-                if distance:
-                    argv += ["--pocket-max-distance", distance]
-            else:
+                # Binder and max-distance describe a co-folding restraint; GNINA only
+                # needs the residue list (its padding is gnina_autobox_add on the page).
+                if engine != "gnina":
+                    binder = self.pocket_binder.text().strip()
+                    if binder:
+                        argv += ["--pocket-binder", binder]
+                    distance = self.pocket_max_distance.text().strip()
+                    if distance:
+                        argv += ["--pocket-max-distance", distance]
+            elif engine != "gnina":
                 argv.append("--pocket")   # placeholder block to edit by hand
             # Chai-1 writes the pocket as contact restraints and has no steering
             # potential, so `force` only means something for Boltz-2.
@@ -307,7 +365,7 @@ class ConstraintsDialog(QDialog):
             if not path:
                 raise ValueError(
                     "Receptor template is on but no structure was chosen — browse for a "
-                    ".cif/.pdb in Constraints & templates, or switch it off.")
+                    ".cif/.pdb in Constraints, or switch it off.")
             argv += ["--template", path]
             chains = self.template_chains.text().strip()
             if chains:

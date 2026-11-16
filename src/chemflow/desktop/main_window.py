@@ -52,13 +52,22 @@ class MainWindow(QMainWindow):
         screen = QApplication.primaryScreen()
         if screen is not None:
             avail = screen.availableGeometry()
-            width = min(1760, int(avail.width() * 0.92))
-            height = min(1160, int(avail.height() * 0.92))
-            self.resize(max(width, 1200), max(height, 820))
+            # Leave a visible margin around the window (<=85% of the screen) so the
+            # title bar stays reachable and the window can be dragged/moved, even on
+            # small or remote (VNC/X11) displays. Never exceed the available area.
+            width = min(1760, int(avail.width() * 0.85))
+            height = min(1160, int(avail.height() * 0.85))
+            width = min(max(width, 900), avail.width())
+            height = min(max(height, 640), avail.height())
+            self.resize(width, height)
+            self.move(
+                avail.x() + max((avail.width() - width) // 2, 0),
+                avail.y() + max((avail.height() - height) // 2, 0),
+            )
         else:
-            self.resize(1600, 1080)
+            self.resize(1400, 900)
         self.working_directory = str(Path.cwd())
-        self.setMinimumSize(1050, 820)
+        self.setMinimumSize(900, 640)
         # Note: mouse-wheel-over-value-field is blocked per-widget via the
         # NoScroll* classes in widgets.forms (used by every page's _combo/_spin/
         # _dspin helpers). An application-wide event filter was tried here but it
@@ -82,6 +91,7 @@ class MainWindow(QMainWindow):
             {"index": 3, "title": "LBVS", "detail": "Ligand-based virtual screening (chemical similarity)"},
             {"index": 9, "title": "AI docking & screening", "detail": "Dock or screen with Boltz-2 / Chai-1 / DiffDock-L + 3D pose"},
             {"index": 10, "title": "Active learning virtual screening", "detail": "Deep-Docking loop: Chemprop surrogate + Vina/Glide oracle"},
+            {"index": 11, "title": "Compound prioritization", "detail": "Hard filters, weighted MPO, clustering map, PyMOL, ranked shortlist"},
             {"index": 2, "title": "Predict", "detail": "Run a saved model on a molecule set"},
             {"index": 4, "title": "Generate", "detail": "Sample novel SMILES"},
             {"index": 6, "title": "Binding Free Energy · GROMACS", "detail": "RBFE, ABFE, SepTop, resFEP, alanine scan, MM-GBSA"},
@@ -123,6 +133,10 @@ class MainWindow(QMainWindow):
             from chemflow.desktop.active_learning_page import ActiveLearningPage
             return ActiveLearningPage(console=self.console)
 
+        def _make_compound_selection():
+            from chemflow.desktop.compound_selection_page import CompoundSelectionPage
+            return CompoundSelectionPage(console=self.console)
+
         self._page_factories = {
             1: _make_property,
             2: lambda: PredictPage(runner),
@@ -135,6 +149,7 @@ class MainWindow(QMainWindow):
             8: _make_environments,
             9: _make_cofold_screening,
             10: _make_active_learning,
+            11: _make_compound_selection,
         }
         self._environments_index = 8
         self._page_built: set[int] = set()

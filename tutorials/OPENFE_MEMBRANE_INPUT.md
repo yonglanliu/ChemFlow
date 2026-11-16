@@ -209,7 +209,7 @@ Cofactors stay an SDF: OpenFE treats them as `SmallMoleculeComponent`s, so they 
 **One command** does the hydrogen repair and the merge:
 
 ```bash
-conda run -n alchemforge python -m chemflow.fe.openfe.membrane_assembly \
+conda run -n alchemforge python -m alchemforge.openfe.membrane_assembly \
     --protein protein.pdb \
     --membrane membrane.pdb \
     --solvent sol_noh.pdb \
