@@ -18,20 +18,92 @@ import sys
 from pathlib import Path
 
 
+_REPO_URL = "https://github.com/MolecularAI/REINVENT4.git"
+
+
 def _conda_tool(prefer_mamba: bool = True) -> str | None:
-    for tool in (("mamba", "conda") if prefer_mamba else ("conda", "mamba")):
+    """Find mamba/conda: PATH first, then well-known install locations.
+
+    A desktop app launched from Finder/Dock does not inherit the shell PATH that
+    ``conda init`` set up, so ``shutil.which`` alone fails there. Returns the bare
+    name when it is on PATH, otherwise the absolute path of the executable.
+    """
+    names = ("mamba", "conda") if prefer_mamba else ("conda", "mamba")
+    for tool in names:
         if shutil.which(tool):
             return tool
+    home = Path.home()
+    roots = [Path(p) for p in (os.environ.get("CONDA_PREFIX"), os.environ.get("MAMBA_ROOT_PREFIX"))
+             if p]
+    exe = os.environ.get("CONDA_EXE")
+    if exe:
+        roots.append(Path(exe).resolve().parent.parent)
+    for base in ("miniforge3", "mambaforge", "miniconda3", "anaconda3", "micromamba",
+                 "miniconda", "anaconda"):
+        roots.append(home / base)
+    roots += [Path("/opt/homebrew/Caskroom/miniforge/base"),
+              Path("/opt/homebrew/Caskroom/miniconda/base"),
+              Path("/opt/homebrew/anaconda3"), Path("/opt/miniconda3"),
+              Path("/opt/anaconda3"), Path("/usr/local/miniconda3"),
+              Path("/usr/local/anaconda3")]
+    for tool in names:
+        for root in roots:
+            # An active env lives in <base>/envs/<name>; also try the base two levels up.
+            for base in (root, root.parent.parent if root.parent.name == "envs" else root):
+                candidate = base / "bin" / tool
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return str(candidate)
     return None
+
+
+def _repo_root() -> Path:
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "env" / "environment-reinvent.yaml").is_file():
+            return parent
+    return here.parents[3]
+
+
+def _is_reinvent_src(path: Path) -> bool:
+    return (path / "pyproject.toml").is_file() and (path / "reinvent").is_dir()
 
 
 def _default_reinvent_src() -> Path | None:
+    """An existing REINVENT4 clone: $CHEMFLOW_REINVENT4_DIR, else REINVENT4/ in any parent."""
+    env = os.environ.get("CHEMFLOW_REINVENT4_DIR", "").strip()
+    if env and _is_reinvent_src(Path(env).expanduser()):
+        return Path(env).expanduser()
     here = Path(__file__).resolve()
     for parent in here.parents:
         candidate = parent / "REINVENT4"
-        if candidate.is_dir():
+        if _is_reinvent_src(candidate):
             return candidate
     return None
+
+
+def _clone_target() -> Path:
+    """Where to clone REINVENT4 when none exists: ``<ChemFlow root>/REINVENT4``."""
+    env = os.environ.get("CHEMFLOW_REINVENT4_DIR", "").strip()
+    return Path(env).expanduser() if env else _repo_root() / "REINVENT4"
+
+
+def clone_commands(repo_dir: Path, url: str = _REPO_URL) -> list[list[str]]:
+    """Commands that put the REINVENT4 source in ``repo_dir`` (pure, for testing)."""
+    d = str(repo_dir)
+    if (repo_dir / ".git").is_dir():
+        return [["git", "-C", d, "pull", "--ff-only"]]
+    try:
+        entries = os.listdir(repo_dir) if repo_dir.is_dir() else []
+    except OSError:
+        entries = []
+    if entries:
+        # Non-empty dir (e.g. SMB .smbdelete placeholders): `git clone` refuses it,
+        # so initialise in place and fetch instead.
+        return [["git", "-C", d, "init", "-q"],
+                ["git", "-C", d, "remote", "add", "origin", url],
+                ["git", "-C", d, "fetch", "--depth", "1", "origin", "HEAD"],
+                ["git", "-C", d, "checkout", "-q", "-B", "main", "FETCH_HEAD"]]
+    return [["git", "clone", "--depth", "1", url, d]]
 
 
 def install_commands(env: str, reinvent_src: str, *, tool: str,
@@ -58,14 +130,32 @@ def _install(args) -> int:
               "(e.g. `module load miniconda` or `source <conda-prefix>/etc/profile.d/conda.sh`), "
               "then retry. Otherwise install Miniforge.", file=sys.stderr)
         return 1
-    src = Path(args.reinvent_src).expanduser().resolve() if args.reinvent_src else _default_reinvent_src()
-    if not src or not Path(src).is_dir():
-        print("error: REINVENT4 source not found; pass --reinvent-src /path/to/REINVENT4",
-              file=sys.stderr)
-        return 1
-    commands = install_commands(args.env, str(src), tool=tool, channel=args.channel,
-                                python_version=args.python_version,
-                                no_build_isolation=not args.build_isolation)
+    commands: list[list[str]] = []
+    if args.reinvent_src:
+        src = Path(args.reinvent_src).expanduser().resolve()
+        if not _is_reinvent_src(src):
+            print(f"error: {src} is not a REINVENT4 source tree (no pyproject.toml / reinvent/).",
+                  file=sys.stderr)
+            return 1
+    else:
+        src = _default_reinvent_src()
+        if src is None:
+            # No bundled clone (the live repo does not ship REINVENT4/): fetch it.
+            if not shutil.which("git"):
+                print("error: REINVENT4 source not found and git is not installed; "
+                      "pass --reinvent-src /path/to/REINVENT4", file=sys.stderr)
+                return 1
+            src = _clone_target()
+            commands += clone_commands(src)
+    commands += install_commands(args.env, str(src), tool=tool, channel=args.channel,
+                                 python_version=args.python_version,
+                                 no_build_isolation=not args.build_isolation)
+    if not args.build_isolation:
+        # --no-build-isolation needs setuptools/wheel already in the env; a fresh
+        # conda-forge python env does not always ship them. Goes right after `create`.
+        idx = next(i for i, c in enumerate(commands) if len(c) > 1 and c[1] == "create")
+        commands.insert(idx + 1, [tool, "run", "-n", args.env, "pip", "install",
+                                  "-U", "setuptools", "wheel"])
     run_env = dict(os.environ)
     # macOS/miniforge pip build of REINVENT4 needs the stdlib distutils shim.
     run_env.setdefault("SETUPTOOLS_USE_DISTUTILS", "stdlib")

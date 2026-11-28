@@ -26,6 +26,7 @@ from pathlib import Path
 GNINA_METRICS = {
     "cnn_affinity": False,   # predicted pK  — HIGHER is better
     "cnn_score": False,      # pose quality  — HIGHER is better
+    "cnn_vs": False,         # CNNscore x CNNaffinity (gnina's CNN_VS) — HIGHER
     "affinity": True,        # Vina kcal/mol — LOWER is better
 }
 
@@ -248,7 +249,8 @@ def run_gnina(args) -> int:
         # 'score' is the column the active-learning loop reads; the raw GNINA metrics are
         # kept alongside it so a run can be re-ranked later without re-docking.
         w = csv.writer(fh)
-        w.writerow(["id", "smiles", "score", "cnn_affinity", "cnn_score", "affinity"])
+        w.writerow(["id", "smiles", "score", "cnn_affinity", "cnn_score", "CNN_VS",
+                    "affinity"])
         if results.is_file():
             with results.open(newline="", encoding="utf-8") as rf:
                 for row in csv.DictReader(rf):
@@ -256,7 +258,7 @@ def run_gnina(args) -> int:
                         continue
                     w.writerow([row["ligand_id"], row.get("smiles", ""), row[metric],
                                 row.get("cnn_affinity", ""), row.get("cnn_score", ""),
-                                row.get("affinity", "")])
+                                row.get("cnn_vs", ""), row.get("affinity", "")])
                     n_ok += 1
     direction = "LOWER is better" if GNINA_METRICS[metric] else "HIGHER is better"
     print(f"dock-batch: {n_ok} ligand(s) scored by GNINA -> {out}")

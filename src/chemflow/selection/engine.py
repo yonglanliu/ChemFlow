@@ -470,6 +470,71 @@ def rdkit_properties(smiles: Sequence[str]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(RDKIT_COLUMNS))
 
 
+ALERT_COLUMNS = ("PAINS", "Brenk", "Brenk_class", "murcko_smiles")
+
+
+def substructure_alerts(smiles: Sequence[str]) -> pd.DataFrame:
+    """PAINS and Brenk matches, kept apart, plus the Bemis-Murcko scaffold.
+
+    ``Brenk_class`` is ``reactive`` for groups that threaten the measurement
+    (acid halides, aldehydes, Michael acceptors, epoxides, quinones, thiols)
+    and ``flag`` for developability notes such as aniline or nitro, which are
+    worth recording and not worth removing at the hit stage. See
+    :mod:`chemflow.selection.properties` for the reasoning and the full list.
+    Aligned with ``smiles``; an unparsable SMILES gives empty strings."""
+    from chemflow.selection import properties as prop
+
+    rows = prop.describe_smiles(smiles, alerts=True)
+    return pd.DataFrame([{c: r.get(c, "") for c in ALERT_COLUMNS} for r in rows],
+                        columns=list(ALERT_COLUMNS))
+
+
+def torsion_strain(frame: pd.DataFrame, *, backend: str = "mmff",
+                   mayachemtools: str | None = None,
+                   total_cutoff: float | None = None,
+                   max_cutoff: float | None = None,
+                   n_confs: int = 0,
+                   mode: str = "TotalOrMaxSingleEnergy",
+                   id_col: str = ID_COL) -> pd.DataFrame:
+    """``strain_total`` / ``strain_max_torsion`` / ``strain_pass`` per row.
+
+    Strain is a property of the CONFORMER, so this only means anything when the
+    table came from an SDF of docked poses — the molblocks are written back out
+    and handed to MayaChemTools. A table loaded from a CSV of SMILES gets a 2D
+    depiction instead, and the numbers would describe that depiction, so the
+    caller is warned rather than quietly given nonsense.
+    """
+    import tempfile
+
+    from chemflow.selection import strain as strain_mod
+
+    work = Path(tempfile.mkdtemp(prefix="cf_strain_"))
+    poses = work / "poses.sdf"
+    write_sdf(frame, poses, id_col=id_col)
+    result = strain_mod.compute_strain(
+        poses, backend=backend, mayachemtools=mayachemtools,
+        total_cutoff=(strain_mod.DEFAULT_TOTAL if total_cutoff is None else total_cutoff),
+        max_cutoff=(strain_mod.DEFAULT_MAX_SINGLE if max_cutoff is None else max_cutoff),
+        n_confs=n_confs, mode=mode, workdir=work)
+    columns = [c for c in (strain_mod.TOTAL_COL, strain_mod.MAX_COL,
+                           strain_mod.LOCAL_COL, strain_mod.GLOBAL_COL,
+                           "rot_bonds", "strain_limit")
+               if any(c in row for row in result.values())]
+    rows = []
+    for ident in frame[id_col].astype(str):
+        hit = result.get(ident, {})
+        row = {c: hit.get(c) for c in columns}
+        verdict = hit.get("pass")
+        row["strain_pass"] = None if verdict is None else int(bool(verdict))
+        rows.append(row)
+    return pd.DataFrame(rows, index=frame.index)
+
+
+def has_poses(frame: pd.DataFrame) -> bool:
+    """True when the table carries real 3D blocks (it came from an SDF)."""
+    return bool(frame.attrs.get(MOLBLOCK_ATTR))
+
+
 def add_columns(frame: pd.DataFrame, extra: pd.DataFrame) -> pd.DataFrame:
     """Append ``extra`` (aligned by position) to ``frame``, replacing same-named columns."""
     if len(extra) != len(frame):

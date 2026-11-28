@@ -1,0 +1,186 @@
+# ============================================================================
+# Active-learning virtual screening — stage-structured config (schema 2)
+#
+# PDE4B-CR3 against Enamine REAL. Every value here is a real one from the
+# current campaign, so this file doubles as the reference and as a starting
+# point: copy it, change the four paths at the top, and run
+#
+#     chemflow active-learn submit al.yaml --preset al-gpu-cpu32
+#
+# The shape mirrors what the loop actually does, in the order it does it:
+#
+#     seed_generation  ->  stage_loop (docking -> ml) xN  ->  final_screening
+#
+# Numbers may carry thousands separators ("100,000") and ratios may be written
+# as a percentage ("10%"), a fraction (0.1) or a count (20000).
+# Filenames may carry {number}, replaced by the round number (0, 1, 2 …);
+# {number:02d} zero-pads it.
+# ============================================================================
+
+workdir: /vf/users/liuy48/projects/PDE4/ai_docking/al_run
+job_name: al_run
+
+library: custom                  # enamine_real | zinc20 | custom
+library_shards: /vf/users/liuy48/datasets/enamine_real/*.csv
+smiles_column: 0                 # only read for `custom`; presets carry their own
+id_column: 1
+rounds: 5
+
+stages:
+
+  # ------------------------------------------------------------------ round 0
+  seed_generation:
+    random_seed: 0               # seeds every draw; change it to repeat the
+                                 # campaign independently, keep it to reproduce
+    fetch_seed_size: 100,000     # compounds drawn from the library for round 0
+    strategy: diverse            # diverse | random | scaffold
+                                 # NOTE diverse at 100k is MaxMin over a pool
+                                 # ~20x that size — hours. random is the default
+                                 # for a reason; see scan_cap below.
+    scan_cap: 2,000,000          # max records read per shard (0 = auto)
+
+    # Compounds of your own to put in round 0. CSV needs ligand_id + smiles;
+    # with need_dock: false it must also carry the score columns named in
+    # stage_loop.docking.metrics, and they are reused instead of re-docked.
+    seed_include: /vf/users/liuy48/projects/PDE4/ai_docking/ml_training/dataset/round1/results_clean.csv
+    seed_include_need_dock: false
+    seed_from_include_only: false   # true = round 0 is ONLY this file, no draw
+
+  # ----------------------------------------------------------- the round loop
+  stage_loop:
+
+    docking:
+      engine: vsw                # vsw | glide | vina | gnina | diffdock | boltz2
+      modules: [schrodinger]
+      receptor: /vf/users/liuy48/projects/PDE4/FBVS/grid/grid_4MYQ-del_wt/grid_4MYQ-del_wt.zip
+
+      # How many compounds this round sends to the oracle. Round 1+ takes them
+      # from the predicted library: rank_by is the HARD CUT (each stage keeps
+      # 2x the batch, so there is something left to choose between), and
+      # acquisition then picks the batch by ml.primary_metric with ucb's
+      # exploration bonus. Round 0 has no model, so it docks the seed instead.
+      dock_top_n: 20,000
+      rank_by: [docking_score]       # -> keep the best 40,000 predicted
+                                     # (or spell the cuts out:
+                                     #   - {metric: docking_score, keep: 40000}
+                                     #   - {metric: CNNscore, keep: "50%"})
+
+      # Engine-scoped knobs: only the chosen engine's block is read, and
+      # `generate` writes only that block.
+      vsw:
+        constraint: true         # use the grid's constraints
+        constraints: auto        # auto = every constraint the .cons defines;
+                                 # or list them: ["C:GLN:443:NE2(hbond)"]
+        require: ALL             # ALL, or how many a pose must satisfy
+        ligprep_jobs: 8          # -host_ligprep localhost:8
+        docking_jobs: 20         # -host_glide   localhost:20
+        keep_percent: 100        # SP keeps 100% — the loop needs a label for
+                                 # every compound it sent, including bad ones
+
+      keep_positive_score: false # drop compounds whose docking score is >= 0
+                                 # (they did not fit the site; keeping them
+                                 # teaches the model a number Glide invented)
+
+      # What each round leaves on disk, under <workdir>/<job_name>/round_NN/
+      extract_receptor_pdb: true
+      receptor_pdb: receptor_round{number}.pdb
+      extract_ligand_pose: true
+      ligand_pose: poses_round{number}.sdf      # with ligand_id, smiles,
+                                                # docking_score, glide_score
+      docking_csv: docking_round{number}.csv    # the table the loop trains on
+
+      rescore:
+        enabled: true
+        engine: gnina
+        ratio: 100%              # share of the docked poses to rescore, best
+                                 # docking score first (100% = all of them)
+        metrics: [CNNscore, CNNaffinity]
+        receptor: /vf/users/liuy48/projects/PDE4/FBVS/receptor/4MYQ_prepared.pdb
+        poses: rescore_poses_round{number}.sdf
+        csv: rescore_round{number}.csv          # ligand_id, smiles, pose_rank,
+                                                # docking_score, glide_score,
+                                                # CNNscore, CNNaffinity
+
+    ml:
+      model: chemprop
+      number_models: 5           # ensemble; also where the sigma for ucb comes from
+      config: conf_chemprop.toml # template rendered per round
+      restart: scratch           # scratch | warm (continue from last round)
+
+      training_metrics: [docking_score, CNNaffinity]
+                                     # what the surrogate LEARNS: an energy and
+                                     # a pK-like affinity, both regressable.
+                                     # CNNscore (a 0..1 pose probability) and
+                                     # CNN_VS (their product) are RECORDED every
+                                     # round and used at the END, on measured
+                                     # values — see final_screening.selection.
+      primary_metric: CNNaffinity    # RANKS the survivors of the cut above —
+                                     # it narrows nothing by itself
+
+      # The training set does not have to be every compound ever docked.
+      sample_size_per_round: 10,000
+      sample_method: diverse     # diverse | random
+      maximum_samples_from_each_cluster: 5          # only for diverse
+
+      # Each round scores a slice of the library, not all of it.
+      predict_size_per_round: 1,000,000
+      fetch_method_from_db: random      # random | parts (disjoint slices)
+      fetch_seed_per_round: true        # a different RNG seed each round, so
+                                        # two rounds cannot draw the same set
+
+  # ------------------------------------------- after the last round: the real
+  # screen, run once, over everything
+  final_screening:
+
+    prediction:
+      enabled: true
+      n_tasks: 40                # SLURM array tasks (one chemprop call each)
+      n_subset: auto             # shards to split the library into; auto = n_tasks
+      keep_top_n: 1,000,000      # best predictions kept for docking
+
+    sp_docking:
+      enabled: true
+      engine: vsw
+      modules: [schrodinger]
+      receptor: /vf/users/liuy48/projects/PDE4/FBVS/grid/grid_4MYQ-del_wt/grid_4MYQ-del_wt.zip
+      vsw:
+        constraint: true
+        constraints: auto
+        require: ALL
+        ligprep_jobs: 8
+        docking_jobs: 20
+      keep_top_ratio: 10%        # of what was docked here, by docking score
+
+    rescore:
+      enabled: true
+      engine: gnina
+      keep_top_ratio: 100%       # of the SP survivors, by CNNaffinity
+      metrics: [CNNscore, CNNaffinity]
+
+    # The last word, on MEASURED numbers rather than predictions. Two jobs:
+    #   require  a GATE — a pose GNINA does not believe is not a hit, however
+    #            good its affinity looks (CNNscore is a 0..1 pose probability)
+    #   rank_by  the ORDER of what survives, which is where the composite
+    #            belongs: CNN_VS = CNNscore x CNNaffinity, gnina's own
+    #            virtual-screening score, read straight off the pose SDF
+    selection:
+      require: {CNNscore: ">= 0.5"}
+      rank_by: CNN_VS
+
+    output: final_hits.csv       # ligand_id, smiles, every metric, best first
+
+# ---------------------------------------------------------------- housekeeping
+cleanup: preds                   # none | preds | work | all
+cleanup_keep_rounds: 1           # how many rounds keep their library-wide preds
+
+# ------------------------------------------------------- where each stage runs
+# The driver blocks on one stage at a time, so either it holds an allocation big
+# enough for the greediest stage, or each stage gets its own job and the driver
+# needs two cores. `submit` = the heavy three (dock, rescore, train); the cheap
+# stages (seed, acquire, fetch, select) always run in the driver.
+#   chemflow active-learn submit al.yaml --preset al-cpu-driver
+stage_jobs: submit
+stage_resources:
+  dock:    {cpus: 20, mem: 120g, time: "2-00:00:00", gres: "lscratch:400"}
+  rescore: {cpus: 8,  mem: 64g,  time: "12:00:00",   gres: "gpu:1"}
+  train:   {cpus: 8,  mem: 64g,  time: "12:00:00",   gres: "gpu:a100:1"}

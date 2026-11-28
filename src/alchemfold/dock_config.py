@@ -401,10 +401,19 @@ def load_ligands_from_file(path: str | Path, fmt: str = "auto") -> list[dict]:
             if mol is None:
                 continue
             raw_name = mol.GetProp("_Name").strip() if mol.HasProp("_Name") else ""
+            if "\t" in raw_name:          # '|&1:2,4,r|<TAB>Z361...' from a CXSMILES-built sdf
+                raw_name = raw_name.rpartition("\t")[2].strip()
             smiles = Chem.MolToSmiles(mol)
             if not smiles:
                 continue
-            parsed.append({"id": _sanitize_id(raw_name, f"lig{n}"), "smiles": smiles})
+            # Carry the SD data fields through: an engine that writes a results CSV
+            # (GNINA) adds them as columns, so docking/Glide scores survive the run.
+            try:
+                props = mol.GetPropsAsDict(includePrivate=False, includeComputed=False)
+            except Exception:
+                props = {}
+            parsed.append({"id": _sanitize_id(raw_name, f"lig{n}"), "smiles": smiles,
+                           "props": {k: v for k, v in props.items() if k != "_Name"}})
     elif fmt == "csv":
         import csv as _csv
         import io

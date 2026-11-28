@@ -29,6 +29,8 @@ _SUBCOMMANDS = [
     ("chemflow.cli.network", "add_network_parser"),
     ("chemflow.cli.openmm", "add_openmm_parser"),
     ("chemflow.cli.tools", "add_tools_parser"),
+    ("chemflow.cli.strain", "add_strain_parser"),
+    ("chemflow.cli.properties", "add_properties_parser"),
     ("alchemforge.gromacs.rbfe.workflow", "add_ligand_rbfe_parser"),
     ("alchemforge.gromacs.rbfe.prep_cli", "add_rbfe_prep_parser"),
     ("alchemforge.gromacs.abfe.workflow", "add_abfe_gromacs_parser"),
@@ -47,6 +49,7 @@ _SUBCOMMANDS = [
     ("chemflow.cli.alchemfold", "add_alchemfold_parser"),
     ("chemflow.cli.gmx_env", "add_gmx_env_parser"),
     ("chemflow.cli.rosetta_env", "add_rosetta_env_parser"),
+    ("chemflow.cli.strain", "add_strain_env_parser"),
     ("chemflow.cli.reinvent_env", "add_reinvent_env_parser"),
     ("chemflow.cli.list_available", "add_list_available_parser"),
 ]

@@ -1,8 +1,9 @@
 """Per-module SLURM presets: built-in files plus one user override file.
 
 Each module owns a YAML in this package (``docking.yaml``, ``screening.yaml``,
-``openfe.yaml``, ``gromacs.yaml``, ``openmm.yaml``, ``mmgbsa.yaml``) with its
-own ``presets``, ``defaults``, ``gpu_types`` and ``default_preset``. A site
+``openfe.yaml``, ``gromacs.yaml``, ``openmm.yaml``, ``mmgbsa.yaml``,
+``active_learning.yaml``) with its own ``presets``, ``defaults``, ``gpu_types``
+and ``default_preset``. A site
 overrides any of it from a single user file, looked up in this order (first
 found wins):
 
@@ -47,7 +48,8 @@ from typing import Any
 
 from hpc.resources import Resources, normalize_keys
 
-MODULES = ("docking", "screening", "openfe", "gromacs", "openmm", "mmgbsa")
+MODULES = ("docking", "screening", "openfe", "gromacs", "openmm", "mmgbsa",
+           "active_learning", "linker")
 
 _PRESET_DIR = Path(__file__).resolve().parent
 

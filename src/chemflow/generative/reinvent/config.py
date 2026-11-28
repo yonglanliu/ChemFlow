@@ -210,11 +210,16 @@ def _validate_chemflow_scorer(scorer: dict[str, Any]) -> None:
     name = str(scorer.get("name", "")).strip()
     if not name:
         raise ValueError("each chemflow_scorers entry needs a 'name'")
-    model = scorer.get("model")
-    if not model:
-        raise ValueError(f"chemflow scorer '{name}' needs a 'model' (ChemFlow model pickle)")
-    if not Path(str(model)).exists():
-        raise ValueError(f"chemflow scorer '{name}': model not found: {model}")
+    if scorer.get("module"):
+        # A ChemFlow module run as the scorer (e.g. the pose-aware linker reward): needs no model.
+        if not isinstance(scorer.get("args", []), (list, tuple)):
+            raise ValueError(f"chemflow scorer '{name}': 'args' must be a list")
+    else:
+        model = scorer.get("model")
+        if not model:
+            raise ValueError(f"chemflow scorer '{name}' needs a 'model' (ChemFlow model pickle)")
+        if not Path(str(model)).exists():
+            raise ValueError(f"chemflow scorer '{name}': model not found: {model}")
     weight = scorer.get("weight", 1.0)
     if not isinstance(weight, (int, float)) or weight <= 0:
         raise ValueError(f"chemflow scorer '{name}' weight must be > 0")
@@ -252,13 +257,20 @@ def _kv_lines(mapping: dict[str, Any], prefix: str = "") -> list[str]:
 
 
 def chemflow_scorer_endpoint(scorer: dict[str, Any]) -> dict[str, Any]:
-    """REINVENT ``ExternalProcess`` endpoint that calls the ChemFlow scorer."""
-    args = [
-        "-m", "chemflow.generative.reinvent.scorer",
-        "--model", str(scorer["model"]),
-    ]
-    if scorer.get("column"):
-        args += ["--column", str(scorer["column"])]
+    """REINVENT ``ExternalProcess`` endpoint that calls the ChemFlow scorer.
+
+    A scorer is either a ChemFlow model (``model``) or any ChemFlow module (``module`` plus an
+    ``args`` list) that follows the same stdin-SMILES / stdout-JSON protocol.
+    """
+    if scorer.get("module"):
+        args = ["-m", str(scorer["module"]), *[str(a) for a in scorer.get("args", [])]]
+    else:
+        args = [
+            "-m", "chemflow.generative.reinvent.scorer",
+            "--model", str(scorer["model"]),
+        ]
+        if scorer.get("column"):
+            args += ["--column", str(scorer["column"])]
     endpoint: dict[str, Any] = {
         "name": scorer["name"],
         "weight": scorer.get("weight", 1.0),

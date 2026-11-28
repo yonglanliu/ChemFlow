@@ -1,7 +1,25 @@
 ########## Virtual Screening Workflow Input File ###############
-# Run via vsw_dock.sh, which substitutes @LIGANDS@ (the round's batch.smi) and
-# @GRID@ each round. VSW reads a .smi as ORIGINAL_LIGANDS; the 2nd column (id)
-# becomes the structure title -> s_vsw_compound_code, which we key scores on.
+# Run via vsw_dock.sh, which substitutes, each round:
+#     @LIGANDS@   this round's batch.smi  (SMILES<TAB>id)
+#     @GRID@      the Glide grid .zip
+#     @SP_KEEP@   percent of the batch kept by SP (VSW_SP_KEEP, default 100.0)
+#
+# SP ONLY, BY DESIGN. The surrogate is trained on SP scores, so it already does the
+# job HTVS would do — screening the library down to this batch. Putting an HTVS tier
+# in front of SP here would also be actively harmful: its PERCENT_TO_KEEP discards
+# compounds before they are scored, and the loop would then learn only from compounds
+# that passed HTVS. A surrogate needs labels across the WHOLE range, bad compounds
+# included, or it cannot tell good from bad when it scores the library.
+#
+# For the same reason @SP_KEEP@ defaults to 100: every selected compound comes back
+# with a score. Lower it only if you want a shortlist rather than a training set.
+#
+# The id in column 2 of the .smi becomes the structure title and then
+# s_vsw_compound_code, which the scores are keyed on.
+#
+# ALREADY-PREPARED LIGANDS: if @LIGANDS@ is a LigPrep'd .maegz rather than SMILES,
+# delete MERGE_DUPLICATES / LIGPREP / SAMPLERINGS / POSTLIGPREP and point
+# PRE_DOCK_SP_1's INPUTS at ORIGINAL_LIGANDS.
 
 [SET:ORIGINAL_LIGANDS]
     VARCLASS   Structures
@@ -20,7 +38,6 @@
     MERGE_PROPS   NO
     OUTFORMAT   sdf
     # For a .smi input there is no VendorSMILES property; dedup uses the structure.
-    # Leave as-is, or set SMILES_FIELD to None if it warns.
     SMILES_FIELD   None
     CODE_FIELD   None
     CODE_PREFIX   None
@@ -80,7 +97,7 @@
     RECOMBINE   NO
     PRECISION   SP
     UNIQUEFIELD   s_vsw_compound_code
-    PERCENT_TO_KEEP   100.0
+    PERCENT_TO_KEEP   @SP_KEEP@
     DOCKING_METHOD   confgen
     POSES_PER_LIG   1
     WRITE_XP_DESC   NO
@@ -97,7 +114,15 @@
     COMPRESS_POSES   YES
     EPIK_PENALTIES   YES
     FORCEPLANAR   NO
+    # Constraints are filled in from the GRID: vsw_dock.sh reads the .cons file
+    # inside the grid .zip and substitutes the names you asked for here. Nothing
+    # is written when you ask for none.
+    # NOTE: a constraint makes the score conditional on satisfying it. Compounds
+    # that cannot are dropped, so the loop gets no label for them — the same
+    # truncation problem as an HTVS tier, just smaller. Use one only if it is a
+    # real requirement of the series.
+@CONSTRAINTS@
 
 [USEROUTS]
-    USEROUTS   SP_OUT_1
+    USEROUTS   SP_OUT_1,
     STRUCTOUT   SP_OUT_1

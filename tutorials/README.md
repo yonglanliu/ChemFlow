@@ -9,4 +9,8 @@ Step-by-step guides for ChemFlow / AlchemForge workflows.
 | [Configuring the 3D viewer](3D_VIEWER.md) | Setting up the AlchemFold binding-pose viewer — vendoring 3Dmol.js for offline use (`chemflow vendor-3dmol`), enabling WebGL (SwiftShader) on headless HPC nodes, loading a pose, and reading the affinity/pIC50 scores. |
 | [Active learning virtual screening](ACTIVE_LEARNING_SCREENING.md) | Screening an ultra-large library (Enamine REAL, 10⁹–10¹⁰) with a Chemprop surrogate + Glide/VSW/Vina docking oracle — `chemflow active-learn` scaffold/seed/run, VSW license & host sizing, UCB acquisition, HPC resumability, and escalating hits to MM-GBSA/FEP. |
 
+| [REINVENT4 end to end](REINVENT4.md) | Installing REINVENT4 from Studio (Environments page) or the CLI, choosing and downloading priors, sampling, reinforcement learning with built-in and ChemFlow-model rewards, PROTAC **and bitopic** linker design in PyMOL (desktop and CLI), steering the generator toward a linker length with the pose-aware reward, and exporting top molecules for docking / free-energy work. |
+
+| [REINVENT4 architecture and parameters](REINVENT4_ARCHITECTURE.md) | What REINVENT4 actually is: the encoder–decoder generator, the staged-learning loop, the DAP loss against the frozen prior, the scoring pipeline (scorers / filters / penalties, whole molecule vs linker fragment, transforms, aggregation), and a reference for every parameter. |
+
 > Module-specific READMEs live next to their code under `src/chemflow/...` and `src/alchemforge/`.

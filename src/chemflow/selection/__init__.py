@@ -9,3 +9,11 @@ from chemflow.selection.engine import (  # noqa: F401
     numeric_columns,
     score_mpo,
 )
+from chemflow.selection.properties import (  # noqa: F401
+    COLUMNS as PROPERTY_COLUMNS,
+    REACTIVE,
+    annotate_sdf,
+    classify_brenk,
+    describe_smiles,
+    window,
+)

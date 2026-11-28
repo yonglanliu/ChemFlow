@@ -11,16 +11,37 @@ import shutil
 import stat
 from pathlib import Path
 
-_ASSETS = Path(__file__).parent / "assets"
+# Engine-neutral helpers live in assets/, the Schrodinger ones in glide/.
+_ASSET_DIRS = (Path(__file__).parent / "assets", Path(__file__).parent / "glide")
 
-# Which assets each oracle needs. (Glide/Vina share the VSW-style helpers today;
-# only the VSW template is engine-specific.)
+
+def _asset(name: str) -> Path:
+    for directory in _ASSET_DIRS:
+        candidate = directory / name
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(f"no scaffold asset named {name!r} in "
+                            + ", ".join(str(d) for d in _ASSET_DIRS))
+
+# Which assets each oracle needs. VSW and Glide are different drivers — VSW chains
+# the stages itself, glide_dock.sh runs LigPrep then Glide SP directly — so each
+# ships its own template + wrapper. Both read their constraints from the grid.
 _SETS = {
-    "vsw": ["vsw_template.inp", "vsw_dock.sh", "extract_scores.py", "vsw_monitor.py"],
-    "glide": ["vsw_template.inp", "vsw_dock.sh", "extract_scores.py", "vsw_monitor.py"],
-    "seed": ["seed_select.py"],
-    "all": ["vsw_template.inp", "vsw_dock.sh", "extract_scores.py",
-            "vsw_monitor.py", "seed_select.py"],
+    "vsw": ["vsw_template.inp", "vsw_dock.sh", "extract_scores.py", "vsw_monitor.py",
+            "run_al.sh", "stage_job.sh"],
+    "glide": ["glide_template.in", "glide_dock.sh", "extract_scores.py",
+              "vsw_monitor.py", "run_al.sh", "stage_job.sh"],
+    # No "seed" set: round 0 is selected by the loop itself (workflows/seed.py),
+    # or ahead of time with `chemflow active-learn seed`. The old seed_select.py
+    # asset duplicated that code and could not even read compressed shards.
+    # Sharded library prediction: splits the library, runs one chemprop call per
+    # shard (as a SLURM array when there is one), merges to id,pred,sigma,smiles.
+    "predict": ["predict_shards.sh", "stage_job.sh"],
+    # The sbatch launcher for the loop itself: one allocation, subjobs on localhost.
+    "slurm": ["run_al.sh", "stage_job.sh"],
+    "all": ["vsw_template.inp", "vsw_dock.sh", "glide_template.in", "glide_dock.sh",
+            "extract_scores.py", "vsw_monitor.py", "predict_shards.sh", "run_al.sh",
+            "stage_job.sh"],
 }
 
 
@@ -33,7 +54,7 @@ def write_assets(dest, which: str = "all", *, force: bool = False) -> list[Path]
     dest.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for name in dict.fromkeys(names):          # dedupe, keep order
-        src = _ASSETS / name
+        src = _asset(name)
         dst = dest / name
         if dst.exists() and not force:
             print(f"  skip (exists): {dst}  (use --force to overwrite)")

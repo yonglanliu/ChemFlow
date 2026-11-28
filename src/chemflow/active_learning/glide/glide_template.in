@@ -1,0 +1,18 @@
+# Glide SP docking input, rendered by glide_dock.sh once per round: the grid, the
+# prepared ligands and (if you asked for any) the constraint block read from the
+# grid are substituted in before Glide is called.
+#
+# POSE_OUTTYPE PV keeps the receptor in the output (<job>_pv.maegz), which is what
+# the loop hands to a GNINA rescore and what the engine registry globs for. Change
+# it only if you will never rescore: a ligand-only file cannot be rescored.
+#
+# The loop needs a score for EVERY compound it sent, including the bad ones, so
+# there is no keep-the-best filter here — one pose per ligand, all of them.
+
+GRIDFILE        @GRID@
+LIGANDFILE      @LIGANDS@
+PRECISION       SP
+POSE_OUTTYPE    PV
+POSES_PER_LIG   1
+COMPRESS_POSES  True
+@CONSTRAINTS@

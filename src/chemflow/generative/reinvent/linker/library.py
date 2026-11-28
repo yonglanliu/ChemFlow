@@ -33,12 +33,46 @@ def _looks_bifunctional(smiles: str) -> bool:
     return smiles.count("*") == 2
 
 
-def load_linker_library(path: str | Path, *, limit: int | None = None) -> list[tuple[str, str]]:
+def _sdf_needs_conversion(path: Path, probe: int = 20) -> bool:
+    """True for Enamine-style SDFs: real molecules with reactive groups, no ``*`` points."""
+    from rdkit import Chem
+
+    seen = 0
+    for mol in Chem.SDMolSupplier(str(path), removeHs=False):
+        if mol is None:
+            continue
+        seen += 1
+        if any(a.GetAtomicNum() == 0 for a in mol.GetAtoms()):
+            return False                     # already has attachment points
+        if seen >= probe:
+            break
+    return seen > 0
+
+
+def _read_smiles_lines(path: Path, limit: int | None) -> list[tuple[str, str]]:
+    entries: list[tuple[str, str]] = []
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            parts = line.split()
+            if len(parts) >= 1 and _looks_bifunctional(parts[0]):
+                entries.append((parts[0], parts[1] if len(parts) > 1 else f"linker{len(entries) + 1:05d}"))
+                if limit and len(entries) >= limit:
+                    break
+    return entries
+
+
+def load_linker_library(path: str | Path, *, limit: int | None = None,
+                        log: Callable[[str], None] = print) -> list[tuple[str, str]]:
     """Return ``[(smiles, name), ...]`` for linkers with two attachment points.
 
     ``.sdf`` files are parsed with RDKit (lazy); line formats (``.smi``/``.csv``/
     ``.txt``) are read textually: the first whitespace/comma field is the SMILES,
     an optional second field is the name.
+
+    An SDF of ordinary bifunctional molecules (Enamine "Comprehensive Linkers": amino acids,
+    amino alcohols, ...) has no ``*`` points. Those are converted by
+    :mod:`chemflow.generative.reinvent.linker.enamine` (each reactive group becomes the bond
+    it would form) and the result is cached on disk, so only the first load is slow.
     """
     path = Path(path).expanduser()
     if not path.is_file():
@@ -48,6 +82,24 @@ def load_linker_library(path: str | Path, *, limit: int | None = None) -> list[t
     suffix = path.suffix.lower()
     if suffix in (".sdf", ".sd"):
         from rdkit import Chem
+
+        if _sdf_needs_conversion(path):
+            from chemflow.generative.reinvent.linker import enamine
+
+            cache = enamine.cache_path(path)
+            if enamine.cache_is_fresh(cache, path):
+                log(f"Using the converted linker library cache: {cache}")
+                return _read_smiles_lines(cache, limit)
+            log(f"{path.name} has no attachment points; converting its reactive groups "
+                "(first time only — this can take a few minutes for a large file)...")
+            converted = enamine.convert_sdf(path, log=log)
+            try:
+                enamine.write_cache(cache, path, converted)
+                log(f"Cached the converted library next to the source: {cache}")
+            except OSError as exc:
+                log(f"(could not write the conversion cache at {cache}: {exc}; it will be "
+                    "converted again next time. Set CHEMFLOW_LINKER_CACHE to a writable folder.)")
+            return converted[:limit] if limit else converted
 
         supplier = Chem.SDMolSupplier(str(path))
         for i, mol in enumerate(supplier, start=1):
@@ -167,23 +219,30 @@ def search_library(
                     continue
                 if max_length is not None and length > max_length:
                     continue
-        try:
-            protac = assemble_protac(head1.smiles, head2.smiles, smiles)
-        except Exception:
-            skipped += 1
-            continue
-        if protac in seen:
-            continue
-        seen.add(protac)
-        cand = LinkerCandidate(
-            index=len(candidates) + 1,
-            protac_smiles=protac,
-            linker_smiles=smiles,
-            warheads=f"{head1.smiles}|{head2.smiles}",
-        )
-        cand.scores["library_name"] = name
-        candidates.append(cand)
+        # Both orientations: warhead 1 on the first attachment point or on the second. An
+        # asymmetric linker (e.g. amine at one end, acid at the other) can only couple one
+        # way round to a given warhead handle, and we do not know which, so offer both;
+        # duplicates (symmetric linkers) collapse through `seen`.
+        for first, second in ((head1, head2), (head2, head1)):
+            try:
+                protac = assemble_protac(first.smiles, second.smiles, smiles)
+            except Exception:
+                skipped += 1
+                continue
+            if protac in seen:
+                continue
+            seen.add(protac)
+            cand = LinkerCandidate(
+                index=len(candidates) + 1,
+                protac_smiles=protac,
+                linker_smiles=smiles,
+                warheads=f"{head1.smiles}|{head2.smiles}",
+            )
+            cand.scores["library_name"] = name
+            candidates.append(cand)
         if limit and len(candidates) >= limit:
+            log(f"stopped at {limit} assembled PROTACs (library order); raise the limit or "
+                "narrow the linker length / ring filters to cover the rest")
             break
     if skipped:
         log(f"{skipped} library linker(s) could not be assembled and were skipped")
@@ -203,11 +262,15 @@ def design_from_library(
     limit: int | None = 2000,
     log: Callable[[str], None] = print,
     progress=None,
+    min_rings: int | None = None,
+    max_rings: int | None = None,
+    sdf_path: str | None = None,
+    fit_workers: int | None = None,
 ) -> list[LinkerCandidate]:
     """Library counterpart to ``design_linkers``: search, score, optional 3D fit."""
     from chemflow.generative.reinvent.linker.designer import fit_candidates, score_candidates
 
-    linkers = load_linker_library(library_path)
+    linkers = load_linker_library(library_path, log=log)
     log(f"{len(linkers)} bifunctional linkers in {Path(library_path).name}")
     candidates = search_library(head1, head2, linkers, min_length=min_length,
                                 max_length=max_length, limit=limit, log=log)
@@ -216,8 +279,29 @@ def design_from_library(
         return candidates
     log("scoring...")
     score_candidates(candidates, models=models)
+    if min_rings is not None or max_rings is not None:
+        from chemflow.generative.reinvent.linker.modes import apply_linker_filters
+
+        candidates = apply_linker_filters(candidates, min_rings=min_rings, max_rings=max_rings, log=log)
     if fit is not None and fit_top > 0:
         subset = candidates[:fit_top]
         log(f"3D pocket fit for the top {len(subset)} library PROTACs...")
-        fit_candidates(subset, fit, progress=progress)
+        from chemflow.generative.reinvent.linker.designer import make_progress
+
+        fit_candidates(subset, fit, progress=progress or make_progress("3D fit", log),
+                       n_workers=fit_workers)
+        from chemflow.generative.reinvent.linker.designer import summarize_fit
+        from chemflow.generative.reinvent.linker.fit3d import mark_not_fitted
+
+        mark_not_fitted(candidates[fit_top:], f"outside the best {fit_top} fitted")
+        summarize_fit(subset, log)
+    if sdf_path != "":
+        from chemflow.generative.reinvent.linker.designer import append_sampled_sdf
+
+        target = sdf_path or (Path(library_path).parent / "sampled_linkers.sdf")
+        try:
+            append_sampled_sdf(candidates, target,
+                               source=Path(library_path).name, log=log)
+        except Exception as exc:                 # never lose a finished search over bookkeeping
+            log(f"warning: could not append to the cumulative SDF ({exc})")
     return candidates

@@ -13,530 +13,72 @@ oracle(s). The DiffDock confidence is also recorded for ALL compounds as an extr
 (`diffdock_confidence`) in labels.csv — a multitask training target whose oracle columns are
 simply empty for compounds that were gated out.
 
-Only stdlib + PyYAML are imported here; the heavy work happens in the subprocess
-commands you configure. Use ``--dry-run`` to print the plan without executing.
+This module is the ORCHESTRATOR and nothing else: every step it calls lives in
+``chemflow.active_learning.workflows`` (seed, oracles, ml_train, ml_predict,
+fetch_batch, acquisition, utils), so the order of the round is readable in one
+place. Only stdlib + PyYAML are imported here; the heavy work happens in the
+subprocess commands you configure. Use ``--dry-run`` to print the plan without
+executing.
 """
 
 from __future__ import annotations
 
 import csv
+import os
 import random
-import shlex
-import subprocess
 import time
 from pathlib import Path
 
-from chemflow.active_learning.acquisition import Candidate, select_batch, top_hits
-
-_DEFAULTS = {
-    "workdir": ".",                     # run from the current directory …
-    "job_name": "al_run",              # … everything is written into <workdir>/<job_name>/
-    "library": "custom",                # enamine_real | zinc20 | custom (see _LIBRARY_PRESETS)
-    "library_shards": "shards/*.smi",   # id<TAB>smiles per line (gz ok via your cmds)
-    "rounds": 5,
-    "seed_size": 10000,
-    "batch_size": 10000,
-    "strategy": "ucb",                  # greedy | ucb | thompson | random
-    "kappa": 1.0,
-    "lower_is_better": True,            # docking score: more negative = better
-    "top_n": 500,                       # how many hits to emit at the end
-    "seed": 0,
-    # Library file columns. Enamine REAL .cxsmiles = SMILES in col 0, ID in col 1
-    # (whitespace/tab separated). A header line (first field 'smiles') is skipped.
-    "smiles_column": 0,
-    "id_column": 1,
-    # --- Seed (round-0) selection ---
-    "seed_method": "diverse",           # random | diverse (MaxMin) | scaffold (Butina)
-    "seed_pool": 0,                     # oversample the diverse/scaffold pick draws from (0 = ~20x seed_size)
-    "seed_actives": "",                 # optional SMILES file of known binders to force into the seed
-    # --- Oracle (docking) ---
-    "oracle": "glide",                  # glide | vina | vsw | boltz2 | gnina | custom
-    "receptor": "",                     # Glide grid .zip, Vina .pdbqt, or a receptor .pdb (gnina)
-    "modules": [],                      # `module load` these before the oracle (HPC lmod)
-    # Command templates. Placeholders in {braces} are filled each round:
-    #   oracle:  {batch} .smi, {receptor}, {out} csv the wrapper must write (id,score),
-    #            plus {workdir} (a per-oracle scratch folder) and {options}
-    #   train:   {labels} cumulative id,score csv, {model} output model dir
-    #   predict: {model}, {library} shard glob, {out} csv (id,pred[,sigma])
-    "oracle_command": "",               # empty → use the built-in template for `oracle`
-    # Extra flags spliced into a built-in template's {options}. REQUIRED for the gnina
-    # oracle, which needs a box, e.g.
-    #   oracle_options: "--gnina-autobox-ligand crystal.sdf --gnina-exhaustiveness 8"
-    "oracle_options": "",
-    "train_command": "chemflow train chemprop {config}",
-    "train_config": "",                 # chemprop config.toml (positional) -> {config}; point its dataset at labels.csv
-    "predict_command": "chemflow predict --model {model} --library {library} --out {out} --uncertainty",
-    # --- Optional DiffDock-L pose GATE (between batch selection and the oracle) ---
-    # Compounds with a LOW DiffDock confidence are not sent to the expensive oracle (they are
-    # "not evaluated", NOT confirmed non-binders). A random `gate_audit_fraction` of them is sent
-    # anyway so the gate's recall can be measured; the DiffDock confidence is stored for all.
-    "gate": "",                         # "" = off | diffdock
-    "gate_receptor": "",                # receptor PDB DiffDock docks into
-    "gate_command": ("chemflow alchemfold dock-batch --ligands {batch} --receptor {receptor} "
-                     "--out {out} --workdir {workdir} --samples {samples} --steps {steps}"),
-    "gate_modules": [],                 # `module load` these before the gate command
-    "gate_samples": 10,                 # DiffDock poses per compound
-    "gate_steps": 20,                   # DiffDock denoising (reverse-diffusion) steps
-    "gate_pass_fraction": 0.3,          # keep the top fraction of each batch by confidence ...
-    "gate_threshold": None,             # ... or an absolute confidence cutoff (overrides the fraction)
-    "gate_audit_fraction": 0.03,        # random share of the REJECTED sent to the oracle anyway
-    "gate_seed": True,                  # also gate the round-0 seed batch
-}
-
-GATE_METRIC = "diffdock_confidence"     # labels.csv column holding the DiffDock confidence
-
-# Built-in oracle wrapper contracts (you provide the wrapper scripts): each reads
-# the batch .smi (SMILES<TAB>id), runs **ligand preparation then docking**, and
-# writes {out} as CSV 'id,score'. Enamine REAL is raw SMILES, so prep is required.
-#   - glide : LigPrep -> Glide SP
-#   - vina  : Meeko/OpenBabel -> pdbqt -> AutoDock Vina
-#   - vsw   : Schrodinger Virtual Screening Workflow (LigPrep + HTVS->SP->XP in one)
-#
-# `gnina` is the exception: it needs no wrapper script, because ChemFlow drives GNINA
-# itself (RDKit 3D prep + one batched docking call). Its {options} come from the config's
-# `oracle_options` (or a per-oracle `options:`) and MUST carry a box, e.g.
-#   oracle_options: "--gnina-autobox-ligand crystal.sdf --gnina-exhaustiveness 8"
-_BUILTIN_ORACLE = {
-    "glide": "glide_dock.sh {batch} {receptor} {out}",
-    "vina": "vina_dock.sh {batch} {receptor} {out}",
-    "vsw": "vsw_dock.sh {batch} {receptor} {out}",
-    # ML co-folding affinity (AlchemFold / Boltz-2): {receptor} is the protein
-    # sequence/FASTA; the wrapper co-folds each ligand and writes id,score (pIC50).
-    "boltz2": "boltz2_screen.sh {batch} {receptor} {out}",
-    # GNINA CNN docking, run directly by ChemFlow — no wrapper script needed.
-    # NOTE: the default score is CNNaffinity, where HIGHER is better, so a gnina
-    # oracle normally wants `lower_is_better: false`.
-    "gnina": ("chemflow alchemfold dock-batch --engine gnina --ligands {batch} "
-              "--receptor {receptor} --out {out} --workdir {workdir} {options}"),
-    # DiffDock-L, also run directly. Its score is the pose CONFIDENCE (higher = better),
-    # NOT an affinity — it says "this pose looks right", not "this compound binds". It is
-    # usually better used as the cheap `gate:` than as the primary oracle; as an oracle it
-    # earns its place in a multi-oracle run, or as a pose source for a later GNINA rescore
-    # (its poses land in <round>/oracle_diffdock/poses).
-    "diffdock": ("chemflow alchemfold dock-batch --engine diffdock --ligands {batch} "
-                 "--receptor {receptor} --out {out} --workdir {workdir} {options}"),
-}
-
-# Oracles whose score is a maximisation target, unlike every classical docking energy.
-# Used to warn when the config says otherwise.
-_HIGHER_IS_BETTER_ORACLES = {"gnina", "boltz2", "diffdock"}
-
-# Library presets: pick a vendor to get its default shard glob + column layout, or
-# "custom" to use the explicit library_shards / smiles_column / id_column you set.
-# Paths are the on-disk layout under screen_db/ (Enamine REAL ships .cxsmiles.bz2).
-#   - enamine_real : screen_db/enamine_real/*.cxsmiles.bz2  (SMILES col 0, id col 1)
-#   - zinc20       : screen_db/zinc20/*.smi                  (SMILES col 0, zinc_id col 1)
-_LIBRARY_PRESETS = {
-    "enamine_real": {"library_shards": "screen_db/enamine_real/*.cxsmiles.bz2",
-                     "smiles_column": 0, "id_column": 1},
-    "zinc20":       {"library_shards": "screen_db/zinc20/*.smi",
-                     "smiles_column": 0, "id_column": 1},
-    "custom":       {},
-}
-
-
-def load_config(path) -> dict:
-    import yaml
-
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    conf = dict(_DEFAULTS)
-    # Apply the library preset's defaults first, so explicit user keys still win.
-    lib = str(data.get("library", conf["library"])).lower()
-    preset = _LIBRARY_PRESETS.get(lib)
-    if preset is None:
-        raise ValueError(
-            f"library must be one of {sorted(_LIBRARY_PRESETS)}; got {lib!r}")
-    conf.update(preset)
-    conf.update({k: v for k, v in data.items() if v is not None})
-    conf["library"] = lib
-    return conf
-
-
-def _chemflow_root() -> Path | None:
-    """Repo/install root that contains `screen_db/` (walk up from the package)."""
-    try:
-        import chemflow
-        p = Path(chemflow.__file__).resolve()
-    except Exception:
-        return None
-    for parent in p.parents:
-        if (parent / "screen_db").is_dir():
-            return parent
-    return None
-
-
-def _shard_paths(pattern: str, base: Path) -> list[Path]:
-    p = Path(pattern)
-    if p.is_absolute():
-        return sorted(Path(p.parent).glob(p.name))
-    hits = sorted(base.glob(pattern))
-    if hits:
-        return hits
-    # Fallback: resolve a relative `screen_db/...` glob against the ChemFlow install
-    # root, so `active-learn run/seed` works regardless of the current directory.
-    root = _chemflow_root()
-    if root is not None:
-        hits = sorted(root.glob(pattern))
-    return hits
-
-
-def _parse_record(line: str, smiles_col: int, id_col: int):
-    """Parse one library line into (id, smiles), or None for header/blank lines."""
-    line = line.strip()
-    if not line:
-        return None
-    fields = line.split("\t") if "\t" in line else line.split()
-    if max(smiles_col, id_col) >= len(fields):
-        return None
-    smiles = fields[smiles_col].strip()
-    cid = fields[id_col].strip()
-    if not smiles or not cid or smiles.lower() == "smiles":  # skip header
-        return None
-    return cid, smiles
-
-
-def _random_offset_sample(shards, n: int, smiles_col: int, id_col: int, rng: random.Random):
-    """Fast ~uniform sample of ``n`` (id, smiles) records from huge shards.
-
-    Seeks to random byte offsets and reads the NEXT complete line, so it does not
-    read the whole (10^9+) library — ideal for seeding. Slight length bias is
-    irrelevant for a bootstrap seed. Falls back across shards sized by bytes.
-    """
-    import os
-
-    sizes = [(s, os.path.getsize(s)) for s in shards]
-    total = sum(sz for _, sz in sizes)
-    if total == 0:
-        return []
-    out: dict[str, str] = {}
-    attempts = 0
-    max_attempts = n * 20
-    while len(out) < n and attempts < max_attempts:
-        attempts += 1
-        r = rng.randint(0, total - 1)
-        # pick the shard this global offset lands in
-        shard, off = sizes[0][0], r
-        for s, sz in sizes:
-            if off < sz:
-                shard, off = s, off
-                break
-            off -= sz
-        with open(shard, "rb") as fh:
-            fh.seek(off)
-            fh.readline()                 # discard partial line
-            raw = fh.readline()           # next full line
-        if not raw:
-            continue
-        rec = _parse_record(raw.decode("utf-8", "replace"), smiles_col, id_col)
-        if rec:
-            out[rec[0]] = rec[1]          # dedupe by id
-    return list(out.items())
-
-
-def _fetch_smiles(shards, wanted: set[str], smiles_col: int, id_col: int) -> dict[str, str]:
-    """One-pass scan to recover SMILES for a set of ids (fallback; slow on huge libs)."""
-    from chemflow.active_learning.seed import _open_text
-
-    found: dict[str, str] = {}
-    for shard in shards:
-        with _open_text(shard) as fh:
-            for line in fh:
-                rec = _parse_record(line, smiles_col, id_col)
-                if rec and rec[0] in wanted and rec[0] not in found:
-                    found[rec[0]] = rec[1]
-                    if len(found) == len(wanted):
-                        return found
-    return found
-
-
-def _write_batch(path: Path, records) -> None:
-    """Write a dock-ready .smi: 'SMILES<TAB>id' per line."""
-    path.write_text("".join(f"{smi}\t{cid}\n" for cid, smi in records), encoding="utf-8")
-
-
-def _read_preds(path: Path):
-    """Return (candidates, {id: smiles}) from a surrogate preds.csv.
-
-    The predict step reads the library anyway, so if it carries a 'smiles' column
-    we reuse it to build the next batch without re-scanning the whole library.
-    """
-    cands: list[Candidate] = []
-    smiles: dict[str, str] = {}
-    with open(path, encoding="utf-8") as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            cid = row.get("id") or row.get("ID") or row.get("name")
-            if cid is None:
-                continue
-            pred = float(row.get("pred") or row.get("prediction") or row.get("score"))
-            sigma = float(row.get("sigma") or row.get("std") or row.get("uncertainty") or 0.0)
-            cands.append(Candidate(cid=str(cid), pred=pred, sigma=sigma))
-            smi = row.get("smiles") or row.get("SMILES")
-            if smi:
-                smiles[str(cid)] = smi
-    return cands, smiles
-
-
-def _read_batch(path: Path) -> list[tuple[str, str]]:
-    """Read a batch.smi ('SMILES<TAB>id' per line) back as (id, smiles) records."""
-    records: list[tuple[str, str]] = []
-    with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            parts = line.rstrip("\n").split("\t") if "\t" in line else line.split()
-            if len(parts) >= 2 and parts[0].strip() and parts[1].strip():
-                records.append((parts[1].strip(), parts[0].strip()))
-    return records
-
-
-def _read_scores(path: Path) -> dict[str, float]:
-    out: dict[str, float] = {}
-    with open(path, encoding="utf-8") as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            cid = row.get("id") or row.get("ID") or row.get("name")
-            sc = row.get("score") or row.get("glide_score") or row.get("r_i_docking_score")
-            if cid is not None and sc not in (None, ""):
-                out[str(cid)] = float(sc)
-    return out
-
-
-def _parse_oracles(conf: dict) -> list[dict]:
-    """Normalize the config's oracle(s) into a list of spec dicts.
-
-    Accepts structured ``oracles: [{name, receptor, metric, lower_is_better,
-    modules, command}]``, a plain ``oracles: [name, ...]``, or the single-oracle
-    top-level fields (oracle/receptor/modules/oracle_command/lower_is_better).
-    """
-    raw = conf.get("oracles")
-    specs: list[dict] = []
-    if isinstance(raw, list) and raw and isinstance(raw[0], dict):
-        for o in raw:
-            specs.append({
-                "name": str(o.get("name", "")).lower(),
-                "receptor": o.get("receptor", conf.get("receptor", "")),
-                "metric": o.get("metric") or "score",
-                "lower_is_better": bool(o.get("lower_is_better", conf.get("lower_is_better", True))),
-                "modules": list(o.get("modules") or []),
-                "command": (o.get("command") or "").strip(),
-                "options": (o.get("options") or conf.get("oracle_options") or "").strip(),
-            })
-    elif isinstance(raw, list) and raw:
-        for name in raw:
-            specs.append({"name": str(name).lower(), "receptor": conf.get("receptor", ""),
-                          "metric": "score", "lower_is_better": bool(conf.get("lower_is_better", True)),
-                          "modules": list(conf.get("modules") or []), "command": "",
-                          "options": (conf.get("oracle_options") or "").strip()})
-    if not specs:
-        specs.append({"name": str(conf.get("oracle", "glide")).lower(),
-                      "receptor": conf.get("receptor", ""), "metric": "score",
-                      "lower_is_better": bool(conf.get("lower_is_better", True)),
-                      "modules": list(conf.get("modules") or []),
-                      "command": (conf.get("oracle_command") or "").strip(),
-                      "options": (conf.get("oracle_options") or "").strip()})
-    _warn_on_score_direction(specs)
-    return specs
-
-
-def _warn_on_score_direction(specs: list[dict]) -> None:
-    """Catch the easiest way to silently invert an active-learning run.
-
-    Every classical docking oracle reports an energy where LOWER is better, so
-    ``lower_is_better`` defaults to true. GNINA's CNNaffinity and Boltz-2's pIC50 are the
-    opposite. Getting this wrong does not crash — it just optimises for the worst
-    compounds in the library for however many rounds the job lasts, so it is worth a loud
-    warning rather than a silent default.
-    """
-    for spec in specs:
-        if spec["name"] in _HIGHER_IS_BETTER_ORACLES and spec["lower_is_better"]:
-            print(f"WARNING: oracle '{spec['name']}' reports a score where HIGHER is better "
-                  f"(GNINA CNNaffinity / Boltz-2 pIC50 / DiffDock confidence), but "
-                  f"lower_is_better is true. Acquisition will chase the WORST compounds. "
-                  f"Set lower_is_better: false (or switch the metric, e.g. "
-                  f"--gnina-metric affinity for kcal/mol).",
-                  flush=True)
-
-
-def _oracle_command_for(spec: dict) -> str:
-    tmpl = (spec.get("command") or "").strip()
-    if tmpl:
-        return tmpl
-    name = spec["name"]
-    if name not in _BUILTIN_ORACLE:
-        raise ValueError(
-            f"oracle must be one of {sorted(_BUILTIN_ORACLE)} (or set a command); got {name!r}")
-    return _BUILTIN_ORACLE[name]
-
-
-def _write_labels_multi(path: Path, rows: dict[str, dict], metrics: list[str]) -> None:
-    """Write a multi-metric labels table: id + one column per oracle metric."""
-    with open(path, "w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["id"] + metrics)
-        for cid in sorted(rows):
-            r = rows[cid]
-            w.writerow([cid] + [r.get(m, "") for m in metrics])
-
-
-def _read_labels_multi(path: Path, metrics: list[str]) -> dict[str, dict]:
-    rows: dict[str, dict] = {}
-    with open(path, encoding="utf-8") as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            cid = row.get("id") or row.get("ID") or row.get("name")
-            if not cid:
-                continue
-            d: dict[str, float] = {}
-            for m in metrics:
-                v = row.get(m)
-                if v not in (None, ""):
-                    try:
-                        d[m] = float(v)
-                    except ValueError:
-                        pass
-            if not d and row.get("score") not in (None, "") and metrics:
-                try:
-                    d[metrics[0]] = float(row["score"])
-                except ValueError:
-                    pass
-            if d:
-                rows[str(cid)] = d
-    return rows
-
-
-def _run(cmd: str, *, dry_run: bool, modules: list | None = None) -> None:
-    """Run a command. If ``modules`` is given, run it in a login shell after
-    ``module load``-ing them (HPC lmod), since `module` is a shell function."""
-    modules = modules or []
-    if modules:
-        full = " && ".join([f"module load {m}" for m in modules] + [cmd])
-        print("$ " + full)
-        if dry_run:
-            return
-        rc = subprocess.run(["bash", "-lc", full], check=False).returncode
-    else:
-        print("$ " + cmd)
-        if dry_run:
-            return
-        rc = subprocess.run(shlex.split(cmd), check=False).returncode
-    if rc != 0:
-        raise RuntimeError(f"command failed (exit {rc}): {cmd}")
-
-
-def _oracle_template(conf: dict) -> str:
-    tmpl = (conf.get("oracle_command") or "").strip()
-    if tmpl:
-        return tmpl
-    oracle = str(conf.get("oracle", "glide")).lower()
-    if oracle not in _BUILTIN_ORACLE:
-        raise ValueError(
-            f"oracle must be one of {sorted(_BUILTIN_ORACLE)} (or set oracle_command); got {oracle!r}")
-    return _BUILTIN_ORACLE[oracle]
-
-
-def _read_gate_scores(path: Path) -> dict[str, float]:
-    """``{id: confidence}`` from the gate command's CSV (rows without a pose are skipped)."""
-    out: dict[str, float] = {}
-    with open(path, encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
-            cid = row.get("id") or row.get("ID") or row.get("name")
-            v = row.get("confidence") or row.get("score")
-            if cid and v not in (None, ""):
-                try:
-                    out[str(cid)] = float(v)
-                except ValueError:
-                    pass
-    return out
-
-
-def apply_gate(records, conf_by_id: dict[str, float], *, threshold, pass_fraction: float,
-               audit_fraction: float, rng: random.Random):
-    """Split a batch by DiffDock confidence (higher = better pose).
-
-    Returns ``(passed, audited, report)``. ``passed``/``audited`` are (id, smiles) record lists
-    that go to the oracle; ``report`` has one ``(id, smiles, confidence, gate, audit)`` row per
-    compound. Compounds without a DiffDock pose are rejected (confidence blank).
-    """
-    scored = [(cid, smi, conf_by_id[cid]) for cid, smi in records if cid in conf_by_id]
-    unscored = [(cid, smi, None) for cid, smi in records if cid not in conf_by_id]
-    if threshold is not None:
-        keep = {cid for cid, _, c in scored if c >= float(threshold)}
-    else:
-        n_keep = int(round(max(0.0, min(1.0, float(pass_fraction))) * len(records)))
-        ranked = sorted(scored, key=lambda t: t[2], reverse=True)
-        keep = {cid for cid, _, _ in ranked[:n_keep]}
-    rejected = [(cid, smi, c) for cid, smi, c in scored + unscored if cid not in keep]
-    n_audit = int(round(max(0.0, min(1.0, float(audit_fraction))) * len(rejected)))
-    audit_ids = {cid for cid, _, _ in rng.sample(rejected, n_audit)} if n_audit else set()
-    passed, audited, report = [], [], []
-    for cid, smi, c in scored + unscored:
-        if cid in keep:
-            passed.append((cid, smi)); report.append((cid, smi, c, 1, 0))
-        elif cid in audit_ids:
-            audited.append((cid, smi)); report.append((cid, smi, c, 0, 1))
-        else:
-            report.append((cid, smi, c, 0, 0))
-    return passed, audited, report
-
-
-def _spearman(x: list[float], y: list[float]) -> float | None:
-    """Spearman rank correlation (stdlib); None if it is undefined."""
-    n = len(x)
-    if n < 5:
-        return None
-
-    def ranks(v):
-        order = sorted(range(n), key=lambda i: v[i])
-        r = [0.0] * n
-        i = 0
-        while i < n:
-            j = i
-            while j + 1 < n and v[order[j + 1]] == v[order[i]]:
-                j += 1
-            for k in range(i, j + 1):
-                r[order[k]] = (i + j) / 2.0
-            i = j + 1
-        return r
-
-    rx, ry = ranks(x), ranks(y)
-    mx, my = sum(rx) / n, sum(ry) / n
-    cov = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
-    vx = sum((a - mx) ** 2 for a in rx)
-    vy = sum((b - my) ** 2 for b in ry)
-    return cov / (vx * vy) ** 0.5 if vx > 0 and vy > 0 else None
-
-
-def _gate_quality(labels_rows, report, primary_metric: str, lower_is_better: bool) -> None:
-    """Print how well the gate agrees with the oracle (needs oracle scores for passed + audited)."""
-    both = [(r[2], labels_rows.get(r[0], {}).get(primary_metric)) for r in report
-            if r[2] is not None and primary_metric in labels_rows.get(r[0], {})]
-    audited = [labels_rows[r[0]][primary_metric] for r in report
-               if r[4] and primary_metric in labels_rows.get(r[0], {})]
-    passed = [labels_rows[r[0]][primary_metric] for r in report
-              if r[3] and primary_metric in labels_rows.get(r[0], {})]
-    if len(both) >= 5:
-        rho = _spearman([c for c, _ in both], [v for _, v in both])
-        # confidence is higher=better; the oracle score is better when LOWER (docking) -> expect rho < 0
-        good = (-rho if lower_is_better else rho) if rho is not None else None
-        if good is not None:
-            print(f"  gate check: Spearman(confidence, {primary_metric}) = {rho:+.2f} over {len(both)} "
-                  f"compounds ({'agrees' if good > 0 else 'DISAGREES'} with the oracle; "
-                  f"|rho| near 0 = the gate is not informative)")
-    if passed and audited:
-        mp, ma = sum(passed) / len(passed), sum(audited) / len(audited)
-        print(f"  gate audit: mean {primary_metric} passed={mp:.2f} (n={len(passed)}) vs "
-              f"rejected-audit={ma:.2f} (n={len(audited)}) — if these are close, the gate is not "
-              f"separating good from bad")
-
-
-def _load_gate_seen(outdir: Path) -> set[str]:
-    """Ids already evaluated by the gate in earlier rounds (never re-acquire them)."""
-    seen: set[str] = set()
-    for rep in sorted(outdir.glob("round_*/gate_report.csv")):
-        with open(rep, encoding="utf-8") as fh:
-            for row in csv.DictReader(fh):
-                if row.get("id"):
-                    seen.add(row["id"])
-    return seen
+from chemflow.active_learning.workflows.acquisition import select_batch, top_hits
+from chemflow.active_learning.workflows.fetch_batch import (
+    _apply_predict_filter,
+    _parse_filter,
+    _read_batch,
+)
+from chemflow.active_learning.workflows.ml_predict import _read_preds
+from chemflow.active_learning.workflows.ml_train import (
+    _render_train_config,
+    _warm_start_checkpoint,
+)
+from chemflow.active_learning.workflows.oracles import (
+    GATE_METRIC,
+    _gate_quality,
+    _load_gate_seen,
+    _parse_oracles,
+    _read_gate_scores,
+    _run_oracle_chain,
+    apply_gate,
+    apply_strain_filter,
+    extract_round_outputs,
+)
+from chemflow.active_learning.workflows.seed import (
+    _read_include,
+    check_library_format,
+    ensure_smiles_library,
+    select_seed,
+)
+from chemflow.active_learning.workflows.utils import (
+    _cleanup_round,
+    _fetch_smiles,
+    _read_labels_multi,
+    _read_prescored,
+    _resume_summary,
+    _run,
+    _shard_paths,
+    _write_batch,
+    _write_labels_multi,
+    _write_manifest,
+    canonical_metric as _canon,
+    derive_metrics,
+    drop_positive_scores,
+    file_header,
+    stage_policy,
+    stage_wrap,
+    load_config,
+    passes_rule as _passes,
+    sample_labels_file,
+    score_columns,
+)
 
 
 def run_loop(config_path, *, dry_run: bool = False) -> int:
@@ -554,19 +96,100 @@ def run_loop(config_path, *, dry_run: bool = False) -> int:
     shards = _shard_paths(conf["library_shards"], base)
     if not shards and not dry_run:
         raise FileNotFoundError(f"no library shards matched {conf['library_shards']!r}")
+    # Fail now, not three hours into round 0 with a labels.csv full of nonsense.
+    check_library_format(shards)
+    if shards and not dry_run:
+        # An SDF library is converted ONCE to a SMILES table in the job folder, and
+        # every later step — seed draw, id lookup, the prediction splitter, which
+        # has no RDKit — reads that instead.
+        converted = ensure_smiles_library(shards, outdir / "library")
+        if converted != shards:
+            shards = converted
+            conf["library_shards"] = str(outdir / "library" / "*.smi")
+            print(f"Library: using the converted table {conf['library_shards']}")
     print(f"Library shards: {len(shards)}")
 
     # Oracle(s): each has its own input + output metric (a training target). The
     # PRIMARY metric drives acquisition; the rest are auxiliary multitask targets.
     oracle_specs = _parse_oracles(conf)
-    metrics: list[str] = list(dict.fromkeys(o["metric"] for o in oracle_specs))
+    metrics: list[str] = list(dict.fromkeys(
+        m for o in oracle_specs for m in o.get("metrics", {o["metric"]: "score"})))
     primary_metric = str(conf.get("primary_metric") or metrics[0])
     if primary_metric not in metrics:
         primary_metric = metrics[0]
-    primary_lower = next((o["lower_is_better"] for o in oracle_specs
-                          if o["metric"] == primary_metric), bool(conf.get("lower_is_better", True)))
-    print(f"Oracles: {', '.join(o['name']+'→'+o['metric'] for o in oracle_specs)} "
-          f"(primary: {primary_metric}, lower_is_better={primary_lower})")
+    # Direction is per METRIC, not per oracle: an engine's auxiliary column can run
+    # the other way (gnina_affinity in kcal/mol, affinity_probability_binary), and
+    # acquiring on one of those with the engine's flag would invert the whole run.
+    directions: dict[str, bool] = {}
+    for o in oracle_specs:
+        per_metric = o.get("lower_by") or {}
+        for m in o.get("metrics", {o["metric"]: "score"}):
+            directions[m] = per_metric.get(m, o["lower_is_better"])
+    primary_lower = directions.get(primary_metric, bool(conf.get("lower_is_better", True)))
+    print(f"Oracles: {', '.join(o['name'] + '→' + '+'.join(o.get('metrics', {})) for o in oracle_specs)}")
+    # A Glide grid that cannot be opened fails at round 0, hours later, with a
+    # Schrodinger error. Say it here, where a dry run will show it.
+    if str(conf.get("docking_engine") or "") in ("vsw", "glide"):
+        from chemflow.active_learning.glide.grid import grid_problem
+
+        grid_issue = grid_problem(conf.get("receptor") or "")
+        if grid_issue:
+            print(f"WARNING: the Glide grid cannot be read — {grid_issue}")
+    print(f"Training targets ({len(metrics)}): {', '.join(metrics)} "
+          f"— {'MULTITASK' if len(metrics) > 1 else 'single-task'}; "
+          f"acquisition uses {primary_metric} (lower_is_better={primary_lower})")
+
+    # Compounds you already docked with this oracle (seed_include_docked): keep their
+    # scores, skip the docking. They join the training labels, not the oracle batch.
+    prescored: dict[str, dict] = {}
+    prescored_smiles: dict[str, str] = {}
+    _want_prescored = str(conf.get("seed_include_docked", "")).strip().lower() in ("1", "true", "yes")
+    _prescored_path = str(conf.get("seed_include_scores") or "").strip()
+    _include_path = str(conf.get("seed_include") or conf.get("seed_actives") or "").strip()
+    if not _prescored_path and _include_path:
+        # One file, both jobs: a CSV that already carries smiles AND score columns is
+        # its own scores table. Asking for the same path twice helps nobody.
+        found = score_columns(
+            (base / _include_path) if not Path(_include_path).is_absolute() else Path(_include_path),
+            metrics)
+        if found and _want_prescored:
+            _prescored_path = _include_path
+            print(f"Scores read from {Path(_include_path).name} itself "
+                  f"(columns: {', '.join(found)})")
+        elif found:
+            print(f"NOTE: {Path(_include_path).name} already has {', '.join(found)}. "
+                  "Set seed_include_docked: true to reuse those scores instead of docking "
+                  "those compounds again.")
+    if _want_prescored and not _prescored_path:
+        # Say what the file HAS, not just what it is missing: nine times out of
+        # ten the columns are there under a different spelling, and a bare list
+        # of the names we wanted does not help anyone see that. Print the path
+        # we actually resolved, too — the other common cause is simply that it
+        # is not there, and a basename hides that completely.
+        resolved = (Path(_include_path).expanduser() if Path(_include_path).is_absolute()
+                    else (base / _include_path)) if _include_path else None
+        seen = file_header(resolved) if resolved else []
+        if resolved is None:
+            where = "<no seed_include set>"
+        elif not resolved.is_file():
+            where = f"<no such file: {resolved}>"
+        else:
+            where = ", ".join(seen) if seen else f"<unreadable or empty: {resolved}>"
+        raise ValueError(
+            "seed_include_docked is set but there are no scores to read in "
+            f"{resolved if resolved else 'seed_include'}.\n"
+            f"  looked for : {', '.join(metrics)} (or a generic 'score' column)\n"
+            f"  file has   : {where}\n"
+            "Rename the score columns to match, point seed_include_scores at the "
+            "table that has them, or set seed_include_docked: false to dock these "
+            "compounds instead. CNNscore/CNNaffinity and r_i_docking_score are "
+            "recognised automatically.")
+    if _prescored_path and not dry_run:
+        prescored, prescored_smiles = _read_prescored(
+            (base / _prescored_path) if not Path(_prescored_path).is_absolute() else _prescored_path,
+            metrics)
+        print(f"Already docked: {len(prescored)} compounds from {Path(_prescored_path).name} "
+              f"— not re-docked; their scores join the labels after round 0")
 
     gate_on = str(conf.get("gate") or "").strip().lower() == "diffdock"
     if gate_on:
@@ -584,11 +207,68 @@ def run_loop(config_path, *, dry_run: bool = False) -> int:
     gate_seen: set[str] = _load_gate_seen(outdir) if gate_on else set()
 
     labels_csv = outdir / "labels.csv"
-    labels_rows: dict[str, dict] = _read_labels_multi(labels_csv, label_metrics) if labels_csv.exists() else {}
+    labels_rows, smiles_by_id = (_read_labels_multi(labels_csv, label_metrics)
+                                 if labels_csv.exists() else ({}, {}))
     scored: dict[str, float] = {cid: r[primary_metric] for cid, r in labels_rows.items()
                                 if primary_metric in r}
+    if not dry_run:
+        _resume_summary(outdir, labels_rows, scored, label_metrics)
     smiles_col = int(conf.get("smiles_column", 0))
     id_col = int(conf.get("id_column", 1))
+
+    # --- Surrogate training policy, resolved once -----------------------------
+    # How many models per round, on which targets, and whether each round starts
+    # from random weights or from the previous round's model.
+    train_render = str(conf.get("train_render", True)).strip().lower() not in (
+        "0", "false", "no")
+    train_models = max(1, int(conf.get("train_models", 1)))
+    train_targets = [str(t) for t in (conf.get("train_targets") or [])] or list(label_metrics)
+    unknown = [t for t in train_targets if t not in label_metrics]
+    if unknown:
+        raise ValueError(f"train_targets {unknown} are not produced by this configuration; "
+                         f"available: {label_metrics}")
+    warm_start = str(conf.get("train_restart", "scratch")).strip().lower() in (
+        "warm", "warm_start", "finetune", "continue")
+    if train_render:
+        print(f"Surrogate: {train_models} model(s)/round on {len(train_targets)} target(s) "
+              f"({', '.join(train_targets)}), "
+              + ("warm start from the previous round" if warm_start
+                 else "retrained from scratch each round"))
+    elif train_models > 1 or conf.get("train_targets") or warm_start:
+        print("NOTE: train_render is off, so train_models / train_targets / train_restart "
+              "are NOT applied — your train_config is passed through unchanged.")
+
+    # Prediction funnel: narrow the scored library by one predicted metric at a time
+    # before acquisition sees it (e.g. best 10% by predicted docking score, then the
+    # best 20% of those by predicted CNNscore). Free, because it runs on predictions.
+    filter_stages = _parse_filter(conf.get("predict_filter"), label_metrics)
+    auto_batch = str(conf.get("batch_size", 0)).strip().lower() in ("", "0", "auto", "all")
+    if auto_batch and not filter_stages:
+        raise ValueError(
+            "batch_size is 'auto' but there is no predict_filter, so the batch would "
+            "be the WHOLE library. Give a funnel (e.g. predict_filter: "
+            "[{metric: docking_score, keep: \"1%\"}]) or set batch_size to a number.")
+    if filter_stages:
+        print("Prediction funnel: "
+              + " -> ".join(f"top {keep} by {m}" for m, keep in filter_stages)
+              + (", and its survivors ARE the batch" if auto_batch
+                 else ", then acquisition picks the batch"))
+
+    # ucb and thompson are only different from greedy if the predictions carry an
+    # uncertainty; warn once rather than quietly degrading to greedy every round.
+    sigma_needed = str(conf.get("strategy", "ucb")).strip().lower() in ("ucb", "thompson")
+
+    cleanup_mode = str(conf.get("cleanup", "none")).strip().lower()
+    cleanup_keep = max(1, int(conf.get("cleanup_keep_rounds", 1)))
+    if cleanup_mode not in ("none", "", "preds", "work", "all"):
+        raise ValueError(f"cleanup must be none | preds | work | all (got {cleanup_mode!r})")
+    if cleanup_mode not in ("none", ""):
+        what = {"preds": "library-wide preds.csv older than the last "
+                         f"{cleanup_keep} round(s)",
+                "work": "this round's oracle/gate work dirs (POSES)",
+                "all": "old preds.csv AND the oracle/gate work dirs (POSES)"}[cleanup_mode]
+        print(f"Cleanup after each round: {what}. Scores, batches, labels.csv and model "
+              "checkpoints are always kept.")
 
     n_rounds = int(conf["rounds"])
     _al_start = time.time()
@@ -612,28 +292,90 @@ def run_loop(config_path, *, dry_run: bool = False) -> int:
             records = _read_batch(batch_smi)
             print(f"Round {rnd} batch exists — reusing batch.smi ({len(records)} compounds)")
         elif rnd == 0 and not scored:
+            include_file = str(conf.get("seed_include")
+                               or conf.get("seed_actives") or "").strip()
+            from_include = str(conf.get("seed_from_include", "")).strip().lower() in (
+                "1", "true", "yes")
+            if from_include and not include_file:
+                raise ValueError("seed_from_include is set but seed_include is empty — "
+                                 "give the file the round-0 compounds come from")
+            include_path = (base / include_file) if (
+                include_file and not Path(include_file).is_absolute()) else Path(include_file or ".")
             if dry_run:
-                records = [(f"seed_{i}", "CCO") for i in range(int(conf["seed_size"]))]
+                n_seed = int(conf["seed_size"])
+                records = [(f"seed_{i}", "CCO") for i in range(n_seed)]
+            elif from_include:
+                # Round 0 IS your set: no sampling, no library scan. Everything in the
+                # file is the batch, and whatever already has scores drops out below.
+                records = _read_include(include_path, smiles_col, id_col)
+                if not records:
+                    raise ValueError(f"seed_from_include: no compounds read from {include_path}")
+                print(f"Seed batch: {len(records)} compounds from {include_path.name} "
+                      "(library sampling skipped)")
             else:
-                from chemflow.active_learning.seed import select_seed
                 records = select_seed(
                     shards, int(conf["seed_size"]),
                     method=str(conf.get("seed_method", "diverse")),
                     pool=int(conf.get("seed_pool", 0)),
                     smiles_col=smiles_col, id_col=id_col,
-                    actives_file=(conf.get("seed_actives") or None),
+                    include_file=(str(include_path) if include_file else None),
                     seed=int(conf["seed"]),
+                    # already scored: keep them out of the draw AND out of its budget
+                    exclude=set(prescored),
                 )
-            print(f"Seed batch: {len(records)} compounds "
-                  f"(method={conf.get('seed_method', 'diverse')})")
+            if prescored:
+                before = len(records)
+                records = [(cid, smi) for cid, smi in records if cid not in prescored]
+                if before != len(records):
+                    print(f"  {before - len(records)} already-docked compound(s) removed from the "
+                          "seed batch (their scores are reused instead)")
+            if not from_include:
+                print(f"Seed batch: {len(records)} compounds to dock "
+                      f"(method={conf.get('seed_method', 'diverse')})")
         else:
             preds_csv = outdir / f"round_{rnd-1:02d}" / "preds.csv"
-            cands, pred_smiles = _read_preds(preds_csv) if preds_csv.exists() else ([], {})
+            cands, pred_smiles, pred_extra = (_read_preds(preds_csv) if preds_csv.exists()
+                                              else ([], {}, {}))
+            # Drop what is already docked BEFORE the funnel: keeping "the best 10%"
+            # of a pool that is mostly spent would quietly shrink the batch.
+            already = set(scored) | gate_seen
+            if already and cands:
+                cands = [c for c in cands if c.cid not in already]
+            if filter_stages and cands:
+                cands = _apply_predict_filter(cands, pred_extra, filter_stages,
+                                              directions, primary_metric)
+                if not auto_batch and len(cands) < int(conf["batch_size"]):
+                    print(f"  NOTE: the funnel left {len(cands):,} candidates for a batch "
+                          f"of {int(conf['batch_size']):,} — widen a stage's keep.")
+            # Diversity cap: at most N picks per cluster, so one over-represented
+            # chemotype cannot eat the batch. Needs a 'cluster' column in preds.csv.
+            cap = int(conf.get("max_per_cluster", 0) or 0) or None
+            clustered = sum(1 for c in cands if c.cluster is not None)
+            if cap and not clustered and cands:
+                print(f"  NOTE: max_per_cluster={cap} but preds.csv has no 'cluster' column — "
+                      "the cap does nothing. Have the predict step emit one.")
+                cap = None
+            elif cap:
+                print(f"  diversity cap: <= {cap} per cluster "
+                      f"({clustered:,}/{len(cands):,} candidates carry a cluster)")
+            # auto: every compound the funnel left is docked, so the ratios set the
+            # size and the rule below only decides the ORDER (and the cluster cap).
+            k = len(cands) if auto_batch else int(conf["batch_size"])
             batch_ids = select_batch(
-                cands, k=int(conf["batch_size"]), strategy=conf["strategy"],
+                cands, k=k, strategy=conf["strategy"],
                 kappa=float(conf["kappa"]), lower_is_better=primary_lower,
-                exclude=set(scored) | gate_seen, seed=int(conf["seed"]) + rnd,
+                exclude=set(scored) | gate_seen, max_per_cluster=cap,
+                seed=int(conf["seed"]) + rnd,
             )
+            if sigma_needed and cands and not any(c.sigma for c in cands):
+                print(f"  WARNING: strategy '{conf['strategy']}' needs an uncertainty, but no "
+                      "sigma/std/uncertainty column was found in preds.csv — every candidate "
+                      "got sigma=0, which makes this a greedy pick.")
+            if cap and len(batch_ids) < k:
+                print(f"  the cap filled the batch early: {len(batch_ids)} of "
+                      f"{k} requested — there are not enough clusters "
+                      f"to take {cap} from each. Raise max_per_cluster, or have the predict "
+                      "step emit finer clusters.")
             # Build dock-ready records: prefer SMILES carried in preds.csv, else
             # scan the library once for the selected ids.
             missing = [cid for cid in batch_ids if cid not in pred_smiles]
@@ -644,13 +386,25 @@ def run_loop(config_path, *, dry_run: bool = False) -> int:
             records = [(cid, smi) for cid, smi in records if smi]
             print(f"Acquired batch: {len(records)} compounds ({conf['strategy']})")
 
-        if not dry_run and not resumed:
+        # Every labelled compound needs its SMILES in labels.csv for training.
+        smiles_by_id.update({cid: smi for cid, smi in records if smi})
+        if not dry_run and not resumed and records:
             _write_batch(batch_smi, records)
+
+        # Nothing left to dock: every compound in this batch already carries scores
+        # (seed_include_docked), or acquisition had nothing new to offer. Skip the
+        # oracle AND the gate — not an error, just a round that only trains.
+        skip_oracles = not records
+        if skip_oracles:
+            print("  nothing to dock this round"
+                  + (" — every seed compound already has scores" if rnd == 0 and prescored
+                     else "") + "; going straight to training")
+        round_oracles = [] if skip_oracles else oracle_specs
 
         # 1b. Optional DiffDock pose gate: dock the whole batch with DiffDock-L (cheap), keep the
         #     high-confidence compounds (+ a random audit sample of the rest) for the oracle(s).
         oracle_batch = batch_smi
-        if gate_on and (rnd > 0 or bool(conf.get("gate_seed", True))):
+        if gate_on and not skip_oracles and (rnd > 0 or bool(conf.get("gate_seed", True))):
             gate_csv = rdir / "gate_scores.csv"
             if not dry_run and gate_csv.exists() and gate_csv.stat().st_size > 0:
                 print(f"  round {rnd} gate already scored — reusing {gate_csv.name}")
@@ -688,72 +442,266 @@ def run_loop(config_path, *, dry_run: bool = False) -> int:
         else:
             report = []
 
-        # 2. Oracle(s) on the batch. Each selected oracle docks/scores the SAME batch
-        #    with its own input + command and writes its metric column; all metrics are
-        #    merged into labels.csv (the multitask training targets). Resumable per
-        #    oracle: a finished oracle_scores_<name>.csv is reused across <=10-day jobs.
-        single = len(oracle_specs) == 1
-        n_batch = sum(1 for _ in open(oracle_batch, encoding="utf-8")) \
-            if (not dry_run and Path(oracle_batch).is_file()) else 0
-        for spec in oracle_specs:
-            out_name = "oracle_scores.csv" if single else f"oracle_scores_{spec['name']}.csv"
-            scores_csv = rdir / out_name
-            if not dry_run and scores_csv.exists() and scores_csv.stat().st_size > 0:
-                print(f"  round {rnd} {spec['name']} already scored — reusing {scores_csv.name}")
-            else:
-                cmd = _oracle_command_for(spec).format(
-                    batch=oracle_batch, receptor=spec.get("receptor", ""), out=scores_csv,
-                    workdir=rdir / f"oracle_{spec['name']}",
-                    options=spec.get("options", ""))
-                _run(cmd, dry_run=dry_run, modules=spec.get("modules") or [])
-            if not dry_run and scores_csv.exists():
-                returned = _read_scores(scores_csv)
-                # How many of the compounds we sent did this oracle actually score?
-                if n_batch:
-                    pct = 100.0 * len(returned) / n_batch
-                    missing = n_batch - len(returned)
-                    print(f"  oracle {spec['name']}: {len(returned)}/{n_batch} "
-                          f"compounds scored ({pct:.1f}%)"
-                          + (f", {missing} missing — check the docking logs"
-                             if missing else ""))
-                for cid, val in returned.items():
-                    labels_rows.setdefault(cid, {})[spec["metric"]] = val
+        # 2. Oracle(s): dock the batch, then (optionally) rescore its poses. Shared
+        #    with the final selection stage, which runs the same chain on the top-N.
+        _run_oracle_chain(rdir, round_oracles, oracle_specs, oracle_batch, records,
+                          labels_rows, dry_run=dry_run, label=f"round {rnd}")
+        if rnd == 0 and prescored and not dry_run:
+            added = 0
+            for cid, row in prescored.items():
+                target = labels_rows.setdefault(cid, {})
+                for m, v in row.items():
+                    if m not in target:                 # never overwrite a fresh oracle score
+                        target[m] = v
+                        added += 1
+            smiles_by_id.update(prescored_smiles)
+            missing_smi = [cid for cid in prescored if cid not in smiles_by_id]
+            if missing_smi:
+                print(f"  fetching SMILES for {len(missing_smi)} already-docked compound(s) …")
+                smiles_by_id.update(_fetch_smiles(shards, set(missing_smi), smiles_col, id_col))
+            print(f"  appended {len(prescored)} already-docked compound(s) "
+                  f"({added} score values) to the training labels")
         if not dry_run:
-            _write_labels_multi(labels_csv, labels_rows, label_metrics)
+            # Strained poses first: a score earned by an impossible conformer
+            # should never reach the labels, derived metrics or the funnel.
+            apply_strain_filter(rdir, oracle_specs, conf, rnd, labels_rows,
+                                dry_run=dry_run)
+            # cnn_vs = CNNscore x CNNaffinity, computed from whatever the round
+            # produced (oracle rows and your own pre-scored table alike).
+            made = derive_metrics(labels_rows)
+            if made:
+                print(f"  derived {made} cnn_vs value(s) (CNNscore x CNNaffinity)")
+            if not conf.get("keep_positive_score", True):
+                # Only the metrics where LOWER is better are energies that can be
+                # positive-and-meaningless; a CNN score of 0.9 is not a failure.
+                directions: dict[str, bool] = {}
+                for spec in oracle_specs:
+                    directions.update(spec.get("lower_by") or {})
+                lower = [m for m in label_metrics if directions.get(m, False)]
+                gone = drop_positive_scores(labels_rows, lower)
+                if gone:
+                    print(f"  dropped {gone} score(s) >= 0 (keep_positive_score: false)"
+                          " — those compounds stay marked as docked")
+            _write_labels_multi(labels_csv, labels_rows, label_metrics, smiles_by_id)
+            no_smi = sum(1 for cid in labels_rows if cid not in smiles_by_id)
+            if no_smi:
+                print(f"  WARNING: {no_smi} labelled compound(s) have no SMILES in labels.csv "
+                      "— the surrogate cannot train on those rows")
             scored = {cid: r[primary_metric] for cid, r in labels_rows.items()
                       if primary_metric in r}
             if report:
                 _gate_quality(labels_rows, report, primary_metric, primary_lower)
+            # Per-target coverage. A target at 0% means that oracle never ran or never
+            # reported — Chemprop would happily train a task with nothing in it.
+            total = max(1, len(labels_rows))
+            for m in label_metrics:
+                n_lab = sum(1 for r in labels_rows.values() if m in r)
+                note = ""
+                if n_lab == 0:
+                    note = ("  <-- NOTHING to train this task on; drop it from the TOML's "
+                            "target_column, or supply the column")
+                elif n_lab < 0.5 * total:
+                    note = "  <-- sparse"
+                print(f"  labels {m:28s} {n_lab:>8,} / {len(labels_rows):,} "
+                      f"({n_lab / total:.0%}){note}")
         print(f"Total scored (primary metric {primary_metric}): {len(scored)}")
+        if not dry_run:
+            # Nothing docked this round (every seed compound was pre-scored) means
+            # there are no poses to pull out — only the score table is real.
+            extract_round_outputs(rdir, oracle_specs, conf, rnd, labels_rows,
+                                  smiles_by_id, dry_run=dry_run,
+                                  poses=bool(round_oracles))
 
         # 3. Train surrogate on all labels; 4. predict over the whole library.
         #    Resumable: skip if this round's predictions already exist.
         model_dir = rdir / "model"
         preds_csv = rdir / "preds.csv"
-        if not dry_run and preds_csv.exists() and preds_csv.stat().st_size > 0:
-            print(f"  round {rnd} predictions exist — skipping train+predict")
+        preds_done = (preds_csv.exists() and preds_csv.stat().st_size > 0) or (
+            rdir / "preds.cleaned").exists()
+        if not dry_run and preds_done:
+            print(f"  round {rnd} predictions exist — skipping train+predict"
+                  + (" (preds.csv was cleaned up)" if not preds_csv.exists() else ""))
         else:
-            _run(conf["train_command"].format(
-                labels=labels_csv, model=model_dir, config=conf.get("train_config", "")),
+            train_cfg = conf.get("train_config", "")
+            if train_render:
+                template = None
+                if train_cfg:
+                    tpath = Path(train_cfg)
+                    template = tpath if tpath.is_absolute() else (base / tpath)
+                    if not template.is_file():
+                        raise FileNotFoundError(f"train_config not found: {template}")
+                transfer = (_warm_start_checkpoint(outdir, rnd)
+                            if warm_start and not dry_run else None)
+                targets = [m for m in train_targets
+                           if any(m in r for r in labels_rows.values())] or train_targets
+                # The surrogate need not see every row: sample_size_per_round caps
+                # how much of labels.csv this round trains on.
+                train_table = labels_csv
+                if not dry_run:
+                    train_table = sample_labels_file(
+                        labels_csv, model_dir / "train_set.csv",
+                        size=int(conf.get("train_sample_size", 0) or 0),
+                        method=str(conf.get("train_sample_method", "random")),
+                        max_per_cluster=int(
+                            conf.get("train_sample_max_per_cluster", 0) or 0),
+                        seed=int(conf["seed"]) + rnd)
+                train_cfg = str(_render_train_config(
+                    template, model_dir / "conf_chemprop.toml",
+                    labels=train_table, targets=targets, workdir=model_dir,
+                    seed=int(conf["seed"]) + rnd, models=train_models,
+                    transfer=transfer, keep_head=bool(conf.get("train_keep_head", True)),
+                    overrides=conf.get("train_overrides") or {}))
+                print(f"  training {train_models} model(s) on {len(targets)} target(s): "
+                      f"{', '.join(targets)}"
+                      + (f"; warm start from {transfer.parent.parent.parent.name}"
+                         if transfer else "; from scratch"))
+                # Training here, on a node with no GPU, is a CPU run — correct but
+                # slow, and easy to start by accident on a CPU-only driver.
+                if not stage_policy(conf).get("train") and os.environ.get("SLURM_JOB_ID") \
+                        and str(os.environ.get("SLURM_GPUS_ON_NODE", "0")) in ("", "0"):
+                    print("  NOTE: this allocation has no GPU, so Chemprop will train on "
+                          "CPU. Add `stage_jobs: submit` to send training (and the "
+                          "rescore) to their own GPU jobs instead.")
+            _run(stage_wrap(conf["train_command"], "train", conf).format(
+                labels=labels_csv, model=model_dir, config=train_cfg),
                 dry_run=dry_run)
-            _run(conf["predict_command"].format(
-                model=model_dir, library=conf["library_shards"], out=preds_csv), dry_run=dry_run)
+            # {metric} reduces a multitask prediction file to the one column
+            # acquisition ranks by, {direction} says which end of it is good, and
+            # {workdir} is this round's folder for scratch.
+            _run(stage_wrap(conf["predict_command"], "predict", conf).format(
+                model=model_dir, library=conf["library_shards"], out=preds_csv,
+                metric=primary_metric, direction="asc" if primary_lower else "desc",
+                round=rnd, workdir=rdir), dry_run=dry_run)
+        if not dry_run:
+            _write_manifest(outdir, rnd, labels_csv, rdir, len(scored), label_metrics)
+            _cleanup_round(outdir, rnd, cleanup_mode, cleanup_keep)
 
-    # Final: emit top hits by oracle score.
-    hits = top_hits(scored, n=int(conf["top_n"]), lower_is_better=primary_lower)
+    # --- FINAL SELECTION ------------------------------------------------------
+    # The loop exists to train a surrogate worth trusting; this is where you spend
+    # that trust. Score the whole library with the final model, take the best
+    # `final_top_n` compounds it has never docked, and dock + rescore THOSE. The run
+    # ends with real docking scores on a million-compound shortlist, not predictions.
+    final_on = str(conf.get("final_select", "")).strip().lower() in ("1", "true", "yes")
+    if final_on:
+        fdir = outdir / "final"
+        fdir.mkdir(exist_ok=True)
+        want = int(conf.get("final_top_n", 1_000_000))
+        last_preds = outdir / f"round_{n_rounds - 1:02d}" / "preds.csv"
+        fpreds = fdir / "preds.csv"
+        force = str(conf.get("final_predict", "")).strip().lower() in ("1", "true", "yes")
+        print(f"\n=== Final selection: top {want:,} by {primary_metric} ===")
+        if not dry_run and (force or not last_preds.is_file()):
+            # Either asked for, or the last round's predictions are gone (capped by
+            # the predict step, or removed by cleanup).
+            if not fpreds.is_file() or fpreds.stat().st_size == 0:
+                print("  scoring the library with the final model")
+                _run(stage_wrap(conf["predict_command"], "predict", conf).format(
+                    model=outdir / f"round_{n_rounds - 1:02d}" / "model",
+                    library=conf["library_shards"], out=fpreds,
+                    metric=primary_metric,
+                    direction="asc" if primary_lower else "desc",
+                    round=n_rounds, workdir=fdir), dry_run=dry_run)
+            source = fpreds
+        else:
+            source = last_preds
+            print(f"  using {source.parent.name}/{source.name}")
+
+        final_batch = fdir / "batch.smi"
+        if not dry_run:
+            if final_batch.is_file() and final_batch.stat().st_size:
+                records = _read_batch(final_batch)
+                print(f"  reusing {final_batch.name} ({len(records):,} compounds)")
+            else:
+                cands, pred_smiles, pred_extra = (_read_preds(source) if source.is_file()
+                                                  else ([], {}, {}))
+                if not cands:
+                    raise FileNotFoundError(
+                        f"final selection needs predictions; {source} is missing or empty "
+                        "(set final_predict: true to score the library here)")
+                cands = [c for c in cands if c.cid not in scored]
+                final_stages = (_parse_filter(conf.get("final_filter"), label_metrics)
+                                or filter_stages)
+                if final_stages:
+                    cands = _apply_predict_filter(cands, pred_extra, final_stages,
+                                                  directions, primary_metric)
+                    if len(cands) < want:
+                        print(f"  NOTE: the funnel left {len(cands):,} candidates for a "
+                              f"shortlist of {want:,} — widen a stage's keep.")
+                picked = select_batch(cands, k=want, strategy="greedy",
+                                      lower_is_better=primary_lower,
+                                      exclude=set(scored), seed=int(conf["seed"]))
+                missing = [cid for cid in picked if cid not in pred_smiles]
+                if missing:
+                    print(f"  fetching SMILES for {len(missing):,} ids from the library …")
+                    pred_smiles.update(_fetch_smiles(shards, set(missing), smiles_col, id_col))
+                records = [(cid, pred_smiles[cid]) for cid in picked if pred_smiles.get(cid)]
+                _write_batch(final_batch, records)
+                print(f"  selected {len(records):,} of {len(cands):,} predicted "
+                      f"({len(scored):,} already docked were excluded)")
+            smiles_by_id.update({cid: smi for cid, smi in records if smi})
+
+            if str(conf.get("final_dock", "true")).strip().lower() in ("1", "true", "yes"):
+                _run_oracle_chain(fdir, oracle_specs, oracle_specs, final_batch, records,
+                                  labels_rows, dry_run=dry_run, label="final")
+                _write_labels_multi(labels_csv, labels_rows, label_metrics, smiles_by_id)
+                scored = {cid: r[primary_metric] for cid, r in labels_rows.items()
+                          if primary_metric in r}
+                print(f"  final batch docked; {len(scored):,} compounds now have "
+                      f"{primary_metric}")
+            else:
+                print("  final_dock is off — the shortlist is in "
+                      f"{final_batch} (not docked)")
+        else:
+            print(f"  [dry-run] would select {want:,} compounds -> {final_batch} and dock them")
+
+    # Top hits, by the oracle's own numbers (never by a prediction).
+    #
+    # Two different jobs, deliberately separate: `final_require` is a GATE on a
+    # measured metric — a pose GNINA is unsure about is not a hit however good
+    # its affinity looks — and `final_rank_by` is the ORDER of whatever survives
+    # it. Ranking cannot substitute for the gate: a confident-looking product
+    # can come from a pose score of 0.1 and a large affinity.
+    # The shortlist is the set you might buy, so this is the last chance to
+    # throw out poses that only score well because the ligand is twisted.
+    if not dry_run and str(conf.get("strain_filter", "off")).lower() == "final":
+        apply_strain_filter(outdir / "final", oracle_specs, dict(conf, strain_filter="round"),
+                            rounds, labels_rows, dry_run=False)
+
+    rank_metric = _canon(str(conf.get("final_rank_by") or "") or primary_metric)
+    if rank_metric not in directions:
+        # Ranking by a metric no oracle produces would silently use the default
+        # direction and order the list backwards half the time.
+        print(f"  WARNING: final_rank_by={rank_metric} is not a metric this run "
+              f"produces ({', '.join(directions)}) — ranking by {primary_metric}")
+        rank_metric = primary_metric
+    gate = {_canon(m): v for m, v in (conf.get("final_require") or {}).items()}
+    eligible = labels_rows
+    for metric, rule in gate.items():
+        before = len(eligible)
+        eligible = {cid: row for cid, row in eligible.items()
+                    if _passes(row.get(metric), rule)}
+        print(f"  gate: {metric} {rule} — {len(eligible):,} of {before:,} kept"
+              + ("" if eligible else "  <-- nothing passed; check the threshold"))
+    ranked = {cid: row[rank_metric] for cid, row in eligible.items()
+              if rank_metric in row}
+    if rank_metric != primary_metric:
+        print(f"  ranking {len(ranked):,} compound(s) by {rank_metric} "
+              f"({'lower' if directions.get(rank_metric, True) else 'higher'} = better)")
+    want_hits = int(conf.get("top_n", 0) or 0) or len(ranked)
+    hits = top_hits(ranked, n=want_hits,
+                    lower_is_better=directions.get(rank_metric, primary_lower))
     hits_csv = outdir / "top_hits.csv"
     if not dry_run:
         with open(hits_csv, "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
-            w.writerow(["id", "score"])
-            w.writerows(hits)
-    print(f"\nDone. {len(scored)} compounds docked; top {len(hits)} -> {hits_csv}")
-    print("Escalate the top hits to Boltz-2 co-fold (alchemfold) then FEP (alchemforge).")
+            w.writerow(["id", "smiles", rank_metric] + [m for m in label_metrics
+                                                        if m != rank_metric])
+            for cid, value in hits:
+                row = labels_rows.get(cid, {})
+                w.writerow([cid, smiles_by_id.get(cid, ""), value]
+                           + [row.get(m, "") for m in label_metrics
+                              if m != rank_metric])
+    print(f"\nDone. {len(scored)} compounds docked"
+          + (f"; all of them ranked -> {hits_csv}" if len(hits) == len(scored)
+             else f"; top {len(hits)} -> {hits_csv}"))
     return 0
-
-
-def _write_labels(path: Path, scored: dict[str, float]) -> None:
-    with open(path, "w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["id", "score"])
-        w.writerows(sorted(scored.items()))

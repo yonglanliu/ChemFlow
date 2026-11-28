@@ -1,0 +1,190 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1055" width="1200" height="1055" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6b46c1"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1200" height="1055" fill="#ffffff"/>
+
+  <text x="24" y="40" font-size="22" font-weight="600" fill="#1f2933">REINVENT4 architecture — LinkInvent in staged learning</text>
+  <text x="24" y="64" font-size="13" fill="#64748b">Read from the source in REINVENT4/reinvent/. Run types: sampling · staged_learning · transfer_learning · scoring · enumeration. This shows staged_learning.</text>
+
+  <!-- ============ A: inputs ============ -->
+  <rect x="24" y="86" width="330" height="270" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="44" y="114" font-size="15" font-weight="600" fill="#1f2933">A · Inputs</text>
+
+  <rect x="44" y="128" width="290" height="60" rx="6" fill="#ffffff" stroke="#475569"/>
+  <text x="58" y="148" font-size="12" font-weight="600" fill="#1f2933">prior_file — linkinvent.prior</text>
+  <text x="58" y="165" font-size="10.5" fill="#64748b">network weights + input/output vocabularies</text>
+  <text x="58" y="180" font-size="10.5" fill="#64748b">copied once to make the agent that gets trained</text>
+
+  <rect x="44" y="200" width="290" height="60" rx="6" fill="#ffffff" stroke="#475569"/>
+  <text x="58" y="220" font-size="12" font-weight="600" fill="#1f2933">smiles_file — warheads.smi</text>
+  <text x="58" y="237" font-size="10.5" fill="#64748b">one line per design:   head1  |  head2</text>
+  <text x="58" y="252" font-size="10.5" fill="#64748b">each head carries exactly one  *  attachment point</text>
+
+  <rect x="44" y="272" width="290" height="68" rx="6" fill="#ffffff" stroke="#475569"/>
+  <text x="58" y="292" font-size="12" font-weight="600" fill="#1f2933">the TOML config</text>
+  <text x="58" y="309" font-size="10.5" fill="#64748b">[parameters] · [learning_strategy] · [diversity_filter]</text>
+  <text x="58" y="324" font-size="10.5" fill="#64748b">[[stage]] · [stage.scoring.component.*]</text>
+  <text x="58" y="337" font-size="10.5" fill="#6b46c1">ChemFlow writes this for you from the YAML / the page</text>
+
+  <!-- ============ B: the generator ============ -->
+  <rect x="370" y="86" width="806" height="270" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="390" y="114" font-size="15" font-weight="600" fill="#1f2933">B · The generator — what the “model” actually is</text>
+  <text x="390" y="134" font-size="11" fill="#64748b">LinkInvent v1 prior = an encoder–decoder RNN. It reads the two warheads and writes the linker one token at a time.</text>
+
+  <rect x="388" y="150" width="146" height="84" rx="6" fill="#ffffff" stroke="#475569"/>
+  <text x="461" y="182" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">warheads</text>
+  <text x="461" y="199" font-size="11" fill="#64748b" text-anchor="middle">“A  |  B” as one string</text>
+  <text x="461" y="215" font-size="10" fill="#64748b" text-anchor="middle">(optionally randomised)</text>
+  <line x1="534" y1="192" x2="544" y2="192" stroke="#475569" marker-end="url(#a)"/>
+
+  <rect x="546" y="150" width="146" height="84" rx="6" fill="#ffffff" stroke="#475569"/>
+  <text x="619" y="176" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">tokenizer</text>
+  <text x="619" y="193" font-size="10.5" fill="#64748b" text-anchor="middle">SMILES → tokens →</text>
+  <text x="619" y="208" font-size="10.5" fill="#64748b" text-anchor="middle">integer ids via the</text>
+  <text x="619" y="222" font-size="10.5" fill="#64748b" text-anchor="middle">input vocabulary</text>
+  <line x1="692" y1="192" x2="702" y2="192" stroke="#475569" marker-end="url(#a)"/>
+
+  <rect x="704" y="150" width="146" height="84" rx="6" fill="#eef2f7" stroke="#2b6cb0"/>
+  <text x="777" y="176" font-size="11.5" font-weight="600" fill="#2b6cb0" text-anchor="middle">encoder</text>
+  <text x="777" y="193" font-size="10.5" fill="#1f2933" text-anchor="middle">embedding +</text>
+  <text x="777" y="208" font-size="10.5" fill="#1f2933" text-anchor="middle">bidirectional LSTM</text>
+  <text x="777" y="222" font-size="10" fill="#64748b" text-anchor="middle">3 layers × 512 dims</text>
+  <line x1="850" y1="192" x2="860" y2="192" stroke="#475569" marker-end="url(#a)"/>
+
+  <rect x="862" y="150" width="146" height="84" rx="6" fill="#eef2f7" stroke="#2b6cb0"/>
+  <text x="935" y="176" font-size="11.5" font-weight="600" fill="#2b6cb0" text-anchor="middle">decoder</text>
+  <text x="935" y="193" font-size="10.5" fill="#1f2933" text-anchor="middle">LSTM + attention</text>
+  <text x="935" y="208" font-size="10.5" fill="#1f2933" text-anchor="middle">over encoder states</text>
+  <text x="935" y="222" font-size="10" fill="#64748b" text-anchor="middle">→ linear → softmax</text>
+  <line x1="1008" y1="192" x2="1018" y2="192" stroke="#475569" marker-end="url(#a)"/>
+
+  <rect x="1020" y="150" width="146" height="84" rx="6" fill="#f3efff" stroke="#6b46c1"/>
+  <text x="1093" y="176" font-size="11.5" font-weight="600" fill="#6b46c1" text-anchor="middle">linker tokens</text>
+  <text x="1093" y="193" font-size="10.5" fill="#1f2933" text-anchor="middle">sampled one at a</text>
+  <text x="1093" y="208" font-size="10.5" fill="#1f2933" text-anchor="middle">time (multinomial)</text>
+  <text x="1093" y="222" font-size="10" fill="#64748b" text-anchor="middle">+ its NLL</text>
+
+  <text x="390" y="262" font-size="11" fill="#1f2933"><tspan font-weight="600">NLL</tspan> = −log P(sequence | warheads). Low NLL = the model finds this linker likely. It is the model’s own opinion, not a quality score.</text>
+  <text x="390" y="282" font-size="11" fill="#1f2933"><tspan font-weight="600">There is no length input.</tspan> The only way to bias length is to change the weights (RL / transfer learning) or to filter afterwards.</text>
+  <text x="390" y="302" font-size="11" fill="#64748b">The *_transformer_pubchem priors are version 2: the same inputs and outputs, with a Transformer in place of the LSTMs.</text>
+  <text x="390" y="322" font-size="11" fill="#64748b">The de novo “reinvent” prior has no encoder at all — a plain RNN that writes a molecule from scratch, with no input SMILES.</text>
+  <text x="390" y="342" font-size="11" fill="#64748b">Vocabularies are fixed inside the prior file: a token the prior never saw cannot be generated.</text>
+
+  <!-- ============ C: one RL step ============ -->
+  <rect x="24" y="376" width="1152" height="470" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="44" y="404" font-size="15" font-weight="600" fill="#1f2933">C · One staged-learning step — repeated up to max_steps</text>
+
+  <rect x="56" y="420" width="170" height="74" rx="8" fill="#ffffff" stroke="#475569"/>
+  <text x="141" y="442" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">① sample</text>
+  <text x="141" y="460" font-size="10.5" fill="#64748b" text-anchor="middle">agent writes batch_size</text>
+  <text x="141" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">linkers for the warheads</text>
+  <line x1="226" y1="457" x2="240" y2="457" stroke="#475569" marker-end="url(#a)"/>
+
+  <rect x="244" y="420" width="170" height="74" rx="8" fill="#ffffff" stroke="#475569"/>
+  <text x="329" y="442" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">② assemble</text>
+  <text x="329" y="460" font-size="10.5" fill="#64748b" text-anchor="middle">linker + warheads → molecule</text>
+  <text x="329" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">VALID / INVALID / DUPLICATE</text>
+  <line x1="414" y1="457" x2="428" y2="457" stroke="#475569" marker-end="url(#a)"/>
+
+  <rect x="432" y="420" width="170" height="74" rx="8" fill="#f3efff" stroke="#6b46c1"/>
+  <text x="517" y="442" font-size="11.5" font-weight="600" fill="#6b46c1" text-anchor="middle">③ score</text>
+  <text x="517" y="460" font-size="10.5" fill="#1f2933" text-anchor="middle">the Scorer → one number</text>
+  <text x="517" y="474" font-size="10.5" fill="#1f2933" text-anchor="middle">per molecule (see below)</text>
+  <line x1="602" y1="457" x2="616" y2="457" stroke="#475569" marker-end="url(#a)"/>
+
+  <rect x="620" y="420" width="170" height="74" rx="8" fill="#ffffff" stroke="#475569"/>
+  <text x="705" y="442" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">④ diversity filter</text>
+  <text x="705" y="460" font-size="10.5" fill="#64748b" text-anchor="middle">repeated scaffolds get their</text>
+  <text x="705" y="474" font-size="10.5" fill="#64748b" text-anchor="middle">score cut — optional</text>
+  <line x1="790" y1="457" x2="804" y2="457" stroke="#475569" marker-end="url(#a)"/>
+
+  <rect x="808" y="420" width="170" height="74" rx="8" fill="#eef7f1" stroke="#2f855a"/>
+  <text x="893" y="442" font-size="11.5" font-weight="600" fill="#2f855a" text-anchor="middle">⑤ loss vs the prior</text>
+  <text x="893" y="460" font-size="10.5" fill="#1f2933" text-anchor="middle">DAP — the prior is a frozen</text>
+  <text x="893" y="474" font-size="10.5" fill="#1f2933" text-anchor="middle">copy, it never changes</text>
+  <line x1="978" y1="457" x2="992" y2="457" stroke="#475569" marker-end="url(#a)"/>
+
+  <rect x="996" y="420" width="148" height="74" rx="8" fill="#eef7f1" stroke="#2f855a"/>
+  <text x="1070" y="442" font-size="11.5" font-weight="600" fill="#2f855a" text-anchor="middle">⑥ update</text>
+  <text x="1070" y="460" font-size="10.5" fill="#1f2933" text-anchor="middle">Adam(rate) adjusts</text>
+  <text x="1070" y="474" font-size="10.5" fill="#1f2933" text-anchor="middle">the agent’s weights</text>
+
+  <!-- scorer detail -->
+  <path d="M517,494 L517,512 L560,512 L560,528" fill="none" stroke="#6b46c1" stroke-width="1.4" marker-end="url(#ap)"/>
+  <rect x="330" y="530" width="560" height="232" rx="8" fill="#ffffff" stroke="#6b46c1"/>
+  <text x="348" y="552" font-size="12" font-weight="600" fill="#6b46c1">inside ③ the Scorer</text>
+
+  <rect x="348" y="562" width="252" height="46" rx="5" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="474" y="580" font-size="10.5" font-weight="600" fill="#1f2933" text-anchor="middle">the WHOLE molecule goes to</text>
+  <text x="474" y="596" font-size="10.5" fill="#64748b" text-anchor="middle">Qed · SAScore · MolecularWeight · ExternalProcess…</text>
+
+  <rect x="614" y="562" width="258" height="46" rx="5" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="743" y="580" font-size="10.5" font-weight="600" fill="#1f2933" text-anchor="middle">the LINKER ONLY goes to</text>
+  <text x="743" y="596" font-size="10.5" fill="#64748b" text-anchor="middle">every Fragment* component</text>
+
+  <text x="348" y="628" font-size="11" fill="#1f2933"><tspan font-weight="600">transform</tspan> — each raw value (a weight, a bond count, a prediction) is mapped to 0…1 by sigmoid /</text>
+  <text x="348" y="644" font-size="11" fill="#64748b">reverse_sigmoid / double_sigmoid / step / value_mapping. Without one a raw 487 would swamp every other term.</text>
+
+  <text x="348" y="668" font-size="11" fill="#1f2933"><tspan font-weight="600">filters</tspan> (CustomAlerts, ReactionFilter) are hard 0/1 — a hit makes the molecule score 0, they carry no weight.</text>
+
+  <text x="348" y="692" font-size="11" fill="#1f2933"><tspan font-weight="600">aggregation</tspan> — weights are normalised, then geometric_mean (default) or arithmetic_mean.</text>
+  <text x="348" y="708" font-size="11" fill="#64748b">geometric: any term near 0 drags the whole score to 0 (all terms must be satisfied). arithmetic: terms trade off.</text>
+
+  <text x="348" y="732" font-size="11" fill="#1f2933"><tspan font-weight="600">penalties</tspan> multiply the total  →  <tspan font-weight="600">total score, 0…1 per molecule</tspan></text>
+  <text x="348" y="750" font-size="11" fill="#64748b">NaN = the component could not score it; those molecules are dropped from the loss, not treated as 0.</text>
+
+  <!-- loss detail -->
+  <path d="M893,494 L893,512 L960,512 L960,528" fill="none" stroke="#2f855a" stroke-width="1.4" marker-end="url(#a)"/>
+  <rect x="906" y="530" width="246" height="232" rx="8" fill="#ffffff" stroke="#2f855a"/>
+  <text x="924" y="552" font-size="12" font-weight="600" fill="#2f855a">inside ⑤ the DAP loss</text>
+
+  <text x="924" y="578" font-size="11.5" fill="#1f2933">augmented = prior_LL + σ · score</text>
+  <text x="924" y="600" font-size="11.5" fill="#1f2933">loss = (augmented − agent_LL)²</text>
+  <text x="924" y="620" font-size="10.5" fill="#64748b">mean over the batch, then backprop</text>
+
+  <text x="924" y="648" font-size="10.5" fill="#1f2933">The target the agent is pulled toward</text>
+  <text x="924" y="663" font-size="10.5" fill="#1f2933">is “what the prior thought, shifted by</text>
+  <text x="924" y="678" font-size="10.5" fill="#1f2933">σ × how good this molecule is”.</text>
+
+  <text x="924" y="702" font-size="10.5" fill="#64748b">σ large → chases the score, drifts from</text>
+  <text x="924" y="716" font-size="10.5" fill="#64748b">the prior, molecules get strange.</text>
+  <text x="924" y="734" font-size="10.5" fill="#64748b">σ small → stays prior-like, learns little.</text>
+  <text x="924" y="752" font-size="10.5" fill="#64748b">The prior is the anchor on realism.</text>
+
+  <path d="M1070,494 L1070,506 L1162,506 L1162,802 L141,802 L141,494" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="600" y="793" font-size="11.5" fill="#1f2933" text-anchor="middle">next step · stop at max_steps, or early once the batch-average score ≥ max_score and step &gt; min_steps</text>
+  <text x="600" y="826" font-size="11" fill="#64748b" text-anchor="middle">Only the agent’s weights change. The prior, the warheads and the scoring definition are the same at every step.</text>
+
+  <!-- ============ D: outputs ============ -->
+  <rect x="24" y="866" width="1152" height="120" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="44" y="894" font-size="15" font-weight="600" fill="#1f2933">D · Outputs</text>
+
+  <rect x="42" y="904" width="270" height="68" rx="6" fill="#ffffff" stroke="#2f855a"/>
+  <text x="56" y="924" font-size="11.5" font-weight="600" fill="#2f855a">&lt;stage&gt;.chkpt</text>
+  <text x="56" y="941" font-size="10.5" fill="#64748b">the steered agent — the thing you</text>
+  <text x="56" y="956" font-size="10.5" fill="#64748b">then sample, or reuse as agent_file</text>
+
+  <rect x="326" y="904" width="270" height="68" rx="6" fill="#ffffff" stroke="#475569"/>
+  <text x="340" y="924" font-size="11.5" font-weight="600" fill="#1f2933">staged_learning_1.csv</text>
+  <text x="340" y="941" font-size="10.5" fill="#64748b">every molecule of every step with</text>
+  <text x="340" y="956" font-size="10.5" fill="#64748b">each component score separately</text>
+
+  <rect x="610" y="904" width="270" height="68" rx="6" fill="#ffffff" stroke="#475569"/>
+  <text x="624" y="924" font-size="11.5" font-weight="600" fill="#1f2933">tb_logs/</text>
+  <text x="624" y="941" font-size="10.5" fill="#64748b">TensorBoard: mean score, the three</text>
+  <text x="624" y="956" font-size="10.5" fill="#64748b">NLLs, % valid, % duplicate</text>
+
+  <rect x="894" y="904" width="270" height="68" rx="6" fill="#ffffff" stroke="#475569"/>
+  <text x="908" y="924" font-size="11.5" font-weight="600" fill="#1f2933">reinvent.log</text>
+  <text x="908" y="941" font-size="10.5" fill="#64748b">warnings and errors — read this</text>
+  <text x="908" y="956" font-size="10.5" fill="#64748b">first when a run looks wrong</text>
+
+  <text x="24" y="1012" font-size="11" fill="#64748b">Health check during a run: mean score should rise; % valid should stay high; agent NLL drifting far below prior NLL means σ or the learning rate is too high.</text>
+  <text x="24" y="1030" font-size="11" fill="#64748b">Architecture read from REINVENT4/reinvent/ (runmodes/RL/learning.py, RL/reward.py, scoring/scorer.py, models/linkinvent/networks/). Layer sizes are the creation defaults; a given prior file may differ.</text>
+</svg>

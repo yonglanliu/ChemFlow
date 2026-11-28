@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 748" width="1160" height="748" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2b6cb0"/>
+    </marker>
+    <marker id="arrowp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#9d4edd"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1160" height="748" fill="#ffffff"/>
+
+  <text x="24" y="40" font-size="22" font-weight="600" fill="#1f2933">Sampling the linker with both ligands fixed — one CCD closure</text>
+  <text x="24" y="64" font-size="13.5" fill="#64748b">This is loop closure, not conformer generation: both anchors are experimental facts and only the chain between them is unknown.</text>
+
+  <!-- ============ STEP 1 ============ -->
+  <rect x="24" y="86" width="352" height="268" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="44" y="114" font-size="15" font-weight="600" fill="#1f2933">1 · Randomise every linker torsion</text>
+
+  <circle cx="110" cy="214" r="26" fill="#d8f0e2" stroke="#2f855a" stroke-width="2"/>
+  <text x="110" y="219" font-size="11" fill="#1f2933" text-anchor="middle">lig 1</text>
+  <path d="M 136 212 C 170 176, 196 254, 232 216 C 258 188, 272 240, 296 224"
+        fill="none" stroke="#2b6cb0" stroke-width="3"/>
+  <circle cx="320" cy="222" r="26" fill="#efe0fb" stroke="#9d4edd" stroke-width="2"/>
+  <text x="320" y="227" font-size="11" fill="#1f2933" text-anchor="middle">lig 2</text>
+
+  <text x="44" y="286" font-size="12.5" fill="#334155">A fresh random shape, so the attempts differ from</text>
+  <text x="44" y="304" font-size="12.5" fill="#334155">each other. Without this all of them converge to</text>
+  <text x="44" y="322" font-size="12.5" fill="#334155">the same answer and the "sample" is one pose.</text>
+
+  <line x1="382" y1="220" x2="412" y2="220" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ============ STEP 2 ============ -->
+  <rect x="420" y="86" width="352" height="268" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="440" y="114" font-size="15" font-weight="600" fill="#1f2933">2 · Place ligand 1 exactly</text>
+
+  <rect x="444" y="140" width="304" height="124" rx="12" fill="#e4e9f0" stroke="#cbd5e1"/>
+  <text x="456" y="258" font-size="10.5" fill="#64748b">protein frame</text>
+
+  <circle cx="500" cy="196" r="26" fill="#d8f0e2" stroke="#2f855a" stroke-width="2.5"/>
+  <text x="500" y="201" font-size="11" fill="#1f2933" text-anchor="middle">lig 1</text>
+  <circle cx="700" cy="226" r="26" fill="none" stroke="#9d4edd" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="700" y="231" font-size="10.5" fill="#9d4edd" text-anchor="middle">ref 2</text>
+  <path d="M 526 194 C 556 164, 578 236, 606 200" fill="none" stroke="#2b6cb0" stroke-width="3"/>
+  <circle cx="628" cy="190" r="26" fill="#efe0fb" stroke="#9d4edd" stroke-width="2"/>
+  <text x="628" y="195" font-size="11" fill="#1f2933" text-anchor="middle">lig 2</text>
+
+  <text x="440" y="286" font-size="12.5" fill="#334155">Superimposing ligand 1 on its pose carries the whole</text>
+  <text x="440" y="304" font-size="12.5" fill="#334155">molecule into the protein's frame. Ligand 2 lands</text>
+  <text x="440" y="322" font-size="12.5" fill="#334155">wherever the random shape left it — usually nowhere.</text>
+
+  <line x1="778" y1="220" x2="808" y2="220" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- ============ STEP 3 ============ -->
+  <rect x="816" y="86" width="320" height="268" rx="10" fill="#f5faf7" stroke="#bfddc9"/>
+  <text x="836" y="114" font-size="15" font-weight="600" fill="#1f2933">3 · Close onto ligand 2</text>
+
+  <rect x="840" y="140" width="272" height="124" rx="12" fill="#e4e9f0" stroke="#cbd5e1"/>
+
+  <circle cx="886" cy="196" r="26" fill="#d8f0e2" stroke="#2f855a" stroke-width="2.5"/>
+  <text x="886" y="201" font-size="11" fill="#1f2933" text-anchor="middle">lig 1</text>
+  <path d="M 912 198 C 946 170, 1000 246, 1042 220" fill="none" stroke="#2b6cb0" stroke-width="3"/>
+  <circle cx="1066" cy="226" r="26" fill="#efe0fb" stroke="#9d4edd" stroke-width="2.5"/>
+  <text x="1066" y="231" font-size="11" fill="#1f2933" text-anchor="middle">lig 2</text>
+  <text x="1066" y="272" font-size="10.5" fill="#9d4edd" text-anchor="middle">on ref 2</text>
+
+  <text x="836" y="300" font-size="12.5" fill="#334155">Turn one linker torsion at a time,</text>
+  <text x="836" y="318" font-size="12.5" fill="#334155">each to its best angle. Repeat.</text>
+
+  <!-- ============ THE CLOSED FORM ============ -->
+  <rect x="24" y="374" width="548" height="284" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="44" y="402" font-size="15" font-weight="600" fill="#1f2933">Why there is no search</text>
+
+  <line x1="90" y1="560" x2="330" y2="560" stroke="#475569" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="96" y="580" font-size="11" fill="#64748b">bond axis (b → c)</text>
+  <ellipse cx="246" cy="534" rx="54" ry="22" fill="none" stroke="#2b6cb0" stroke-width="1.6"/>
+  <circle cx="300" cy="534" r="7" fill="#2b6cb0"/>
+  <text x="314" y="528" font-size="11" fill="#2b6cb0">atom now</text>
+  <circle cx="200" cy="522" r="7" fill="#9d4edd"/>
+  <text x="132" y="516" font-size="11" fill="#9d4edd">goal</text>
+  <path d="M 292 520 A 54 22 0 0 0 212 518" fill="none" stroke="#2b6cb0" stroke-width="1.6" marker-end="url(#arrowb)"/>
+  <text x="250" y="500" font-size="12" fill="#2b6cb0" text-anchor="middle">α</text>
+
+  <text x="44" y="430" font-size="12.5" fill="#334155">As the bond turns, each atom travels a circle about the axis. The angle</text>
+  <text x="44" y="448" font-size="12.5" fill="#334155">that minimises the summed squared distance to the goals is an <tspan font-family="Menlo, Consolas, monospace">atan2</tspan></text>
+  <text x="44" y="466" font-size="12.5" fill="#334155">of two sums over those atoms — a closed form. No trial, no acceptance test.</text>
+  <text x="44" y="622" font-size="12" fill="#64748b">Cyclic coordinate descent, after Canutescu &amp; Dunbrack (2003): same problem as a protein loop</text>
+  <text x="44" y="640" font-size="12" fill="#64748b">with its backbone fixed at both ends. Torsions that would move ligand 1 are never turned.</text>
+
+  <!-- ============ WHAT YOU GET ============ -->
+  <rect x="588" y="374" width="548" height="284" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="608" y="402" font-size="15" font-weight="600" fill="#1f2933">What comes out</text>
+
+  <text x="608" y="430" font-size="12.5" fill="#334155">The attempt <tspan font-weight="600">succeeds</tspan> if ligand 2 ends within the pose tolerance, giving one</text>
+  <text x="608" y="448" font-size="12.5" fill="#334155">genuine linker conformation with both ligands in their pockets. It <tspan font-weight="600">fails</tspan> if the</text>
+  <text x="608" y="466" font-size="12.5" fill="#334155">chain could not reach or folded into a dead end.</text>
+
+  <rect x="608" y="482" width="508" height="56" rx="8" fill="#eef4fb" stroke="#bcd3ec"/>
+  <text x="624" y="506" font-size="12.5" fill="#1f2933"><tspan font-family="Menlo, Consolas, monospace">--n-confs 200</tspan> runs this 200 times per molecule. Say 40 close: those 40</text>
+  <text x="624" y="526" font-size="12.5" fill="#1f2933">are the conformational ensemble, then minimised, clash-checked and ranked.</text>
+
+  <text x="608" y="622" font-size="12" fill="#64748b"><tspan font-family="Menlo, Consolas, monospace">--ccd-probe 10</tspan> abandons a molecule after 10 attempts if none closed <tspan font-style="italic">and</tspan> the best is</text>
+  <text x="608" y="640" font-size="12" fill="#64748b">still far out — a linker that cannot span the gap misses by a wide margin every time.</text>
+
+  <!-- ============ footer: mcmm ============ -->
+  <rect x="24" y="678" width="1112" height="48" rx="8" fill="#f5faf7" stroke="#bfddc9"/>
+  <text x="44" y="700" font-size="12.5" fill="#334155"><tspan font-family="Menlo, Consolas, monospace" font-weight="600">--sampling mcmm</tspan> uses the same closure as its reconnection step: perturb a few torsions, re-close, and <tspan font-weight="600">reject the move if it fails</tspan> — MacroModel's</text>
+  <text x="44" y="718" font-size="12.5" fill="#334155">ring-closure trick. Every surviving structure is then valid by construction, which frees the Metropolis test to judge energy and seek the low-strain conformation.</text>
+</svg>

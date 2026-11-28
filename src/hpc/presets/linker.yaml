@@ -1,0 +1,83 @@
+# PROTAC / bitopic linker design: ONE allocation holds the whole workflow.
+#
+# `chemflow generate reinvent linker --submit` renders an sbatch script that
+# re-runs the very same command on a compute node. The job may contain, in order:
+#
+#   1. optional RL steering  — `reinvent` staged learning: batch_size molecules
+#      per step, every one scored. This is the slow part and the only stage that
+#      really wants a GPU.
+#   2. sampling              — one or more rounds of `reinvent` sampling.
+#   3. scoring + 3D fit      — RDKit, single-threaded per molecule but embarrassingly
+#      serial here; `--fit-top N` conformer embeddings dominate the CPU time.
+#
+# Sizing notes:
+#   * Steering on a CPU is hours; on one GPU it is minutes-to-tens-of-minutes.
+#     Without steering (sampling from the prior or from a saved .chkpt) a GPU
+#     buys very little — use linker-cpu.
+#   * The 3D fit is the usual surprise. It is RDKit conformer embedding, so it
+#     scales with --fit-top and with how floppy the linker is. 50 linkers is
+#     minutes; 500 can be an hour.
+#   * The two pose-aware reward terms each launch a scorer SUBPROCESS per RL
+#     step. They inherit this allocation's cores, so do not starve them.
+#   * --time must cover steering AND sampling AND the fit, not one of them.
+#
+# This workflow never fans out, so there is no array and nothing to cap.
+
+default_preset: linker-gpu
+
+defaults:
+  partition: gpu
+  conda_env: chemflow
+  # conda_init: the file to `source` before `conda activate`. Empty means
+  # "$(conda info --base)/etc/profile.d/conda.sh", which needs conda already on
+  # PATH. On Biowulf the usual answer is your own init file:
+  #     linker: {defaults: {conda_init: ~/bin/myconda}}   in env/hpc.yaml
+  conda_init: ""
+  nodes: 1
+  ntasks: 1
+  cpus_per_task: 8
+  gpus: 1
+  gpu_type: ""
+  mem: 48G
+  time: "12:00:00"
+
+presets:
+  linker-gpu:               # steering + sampling + fit, the normal choice
+    cpus_per_task: 8
+    gpus: 1
+    mem: 48G
+    time: "12:00:00"
+
+  linker-gpu-a100:          # pin the card when the queue hands out old ones
+    cpus_per_task: 8
+    gpus: 1
+    gpu_type: a100
+    mem: 64G
+    time: "12:00:00"
+
+  linker-cpu:               # no steering: sampling from a prior or a saved .chkpt
+    partition: norm         # plus scoring and the 3D fit
+    cpus_per_task: 8
+    gpus: 0
+    mem: 32G
+    time: "08:00:00"
+
+  linker-fit-heavy:         # a big --fit-top, or very flexible linkers
+    partition: norm
+    cpus_per_task: 16
+    gpus: 0
+    mem: 64G
+    time: "24:00:00"
+
+  linker-long-steer:        # a target far from the prior: many RL steps
+    cpus_per_task: 8
+    gpus: 1
+    mem: 64G
+    time: "2-00:00:00"
+
+  linker-smoke:             # prove the wiring end to end, cheaply
+    partition: norm
+    cpus_per_task: 4
+    gpus: 0
+    mem: 16G
+    time: "01:00:00"

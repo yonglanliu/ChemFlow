@@ -1,0 +1,74 @@
+# Active-learning loop: ONE allocation holds the WHOLE campaign.
+#
+# `chemflow active-learn run` stays in the job from round 0 to the final
+# selection — it selects a batch, calls the docking oracle and BLOCKS until the
+# poses come back, trains the surrogate, predicts over the library, repeats. So:
+#
+#   * --cpus-per-task is what the Glide/LigPrep subjobs get (-HOST localhost:N).
+#     Docking dominates the wall clock, so size the job for it. The oracle
+#     wrapper warns when the CPU count in the command exceeds what the job holds.
+#   * a GPU is for the surrogate (Chemprop) and for a GNINA rescore. It sits idle
+#     while docking runs — that is the price of keeping one allocation, and it is
+#     usually cheaper than splitting the loop across dependent jobs. Use
+#     al-cpu-only when nothing in the run needs a GPU.
+#   * --time must cover EVERY round, not one. Ten days is the normal ceiling; if
+#     the campaign is longer than that, run fewer rounds per job — the loop
+#     resumes from the round folders it already wrote.
+#   * lscratch is node-local scratch for Schrodinger ($SCHRODINGER_TMPDIR). It is
+#     wiped when the job ends.
+#
+# Sharded prediction is the one stage that leaves the allocation: predict_shards.sh
+# submits its own array and waits for it (sbatch --wait).
+
+default_preset: al-cpu-driver
+
+defaults:
+  partition: gpu
+  conda_env: chemflow
+  # conda_init: the file to `source` before `conda activate`. Empty means
+  # "$(conda info --base)/etc/profile.d/conda.sh", which needs conda on PATH
+  # already. On Biowulf the usual answer is your own init file:
+  #     active_learning: {defaults: {conda_init: ~/bin/myconda}}   in env/hpc.yaml
+  conda_init: ""
+  nodes: 1
+  ntasks: 1
+  cpus_per_task: 32
+  gpus: 1
+  gpu_type: ""
+  mem: 120G
+  time: "10-00:00:00"
+  lscratch: 400             # GB of node-local scratch (--gres=lscratch:N)
+
+presets:
+  al-cpu-driver:            # the driver only: every heavy stage is its own job
+    partition: norm         # (al.yaml: stage_jobs: submit)
+    cpus_per_task: 2
+    gpus: 0
+    mem: 16G
+    lscratch: 0
+
+  al-gpu-cpu32:             # one allocation for everything: 32 cores + 1 GPU
+    cpus_per_task: 32
+    gpus: 1
+
+  al-gpu-cpu56:             # a bigger batch per round, or a slower engine
+    cpus_per_task: 56
+    mem: 240G
+    gpus: 1
+
+  al-gpu-a100:              # pin the GPU type when the queue gives you old cards
+    cpus_per_task: 32
+    gpus: 1
+    gpu_type: a100
+
+  al-cpu-only:              # Chemprop on CPU, every core to docking
+    partition: norm
+    cpus_per_task: 32
+    gpus: 0
+
+  al-smoke:                 # prove the wiring: a couple of short rounds
+    cpus_per_task: 8
+    gpus: 1
+    mem: 48G
+    time: "04:00:00"
+    lscratch: 100

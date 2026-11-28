@@ -58,8 +58,13 @@ def load_molecule(path: str | Path, *, sdf_index: int = 0):
         mol = Chem.MolFromMol2File(str(path), removeHs=False)
     elif suffix == ".pdb":
         mol = Chem.MolFromPDBFile(str(path), removeHs=False)
+    elif suffix in (".cif", ".mmcif"):
+        from chemflow.generative.reinvent.linker.cif_io import cif_to_pdb_text
+
+        # RDKit has no mmCIF reader: convert to PDB text (bond orders are inferred, as for .pdb).
+        mol = Chem.MolFromPDBBlock(cif_to_pdb_text(path), removeHs=False)
     else:
-        raise ValueError(f"unsupported ligand format: {suffix} (use .sdf, .mol, .mol2, .pdb)")
+        raise ValueError(f"unsupported ligand format: {suffix} (use .sdf, .mol, .mol2, .pdb, .cif)")
     if mol is None:
         raise ValueError(f"could not read a molecule from {path}")
     return _fix_oxo_bond_orders(mol)

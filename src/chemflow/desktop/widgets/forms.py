@@ -96,6 +96,10 @@ class PathField(QWidget):
     def setText(self, value: str) -> None:
         self.edit.setText(value)
 
+    def setPlaceholderText(self, value: str) -> None:
+        """Re-label the field when the same control serves several modes."""
+        self.edit.setPlaceholderText(value)
+
     def _browse(self) -> None:
         start = self.text() or str(Path.cwd())
         if self.mode == "directory":

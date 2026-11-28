@@ -677,6 +677,37 @@ class CompoundSelectionPage(QWidget):
         none_btn.clicked.connect(lambda: [b.setChecked(False) for b in self.desc_boxes.values()])
         pick.addWidget(all_btn)
         pick.addWidget(none_btn)
+        self.strain_box = QCheckBox("Torsion strain (TEU)")
+        self.strain_box.setToolTip(
+            "Conformational strain of the DOCKED POSE, by the torsion-library "
+            "method of Gu et al. (JCIM 2021): a compound that scores well only "
+            "by twisting into an impossible conformer is a known docking false "
+            "positive.\n"
+            "Adds strain_local_kcal and strain_pass: the pose is relaxed with "
+            "its heavy atoms held, then freely, and the difference is the "
+            "strain. Over ~5 kcal/mol is worth a look (Perola & Charifson 2004 "
+            "found 60% of crystal ligands below that).\n"
+            "Runs on RDKit alone — nothing to install. Needs a table "
+            "loaded from an SDF of poses; a CSV of SMILES has no conformer to "
+            "measure.")
+        pick.addWidget(self.strain_box)
+        self.alerts_box = QCheckBox("PAINS / Brenk alerts")
+        self.alerts_box.setToolTip(
+            "Substructure alerts, reported in two separate columns because they "
+            "mean different things.\n"
+            "PAINS (Baell & Holloway) are frequent hitters — substructures that "
+            "come up active in assay after assay, often by interference. A match "
+            "is a reason to plan a counter-screen, not proof the compound is bad.\n"
+            "Brenk (ChemMedChem 2008) is medicinal chemistry you would have to "
+            "engineer away later. Brenk_class splits it: 'reactive' (acid halide, "
+            "aldehyde, Michael acceptor, epoxide, quinone, thiol ...) threatens "
+            "the measurement and is worth removing; 'flag' (aniline, nitro, "
+            "catechol, long chain) is a developability note worth keeping at the "
+            "hit stage — in catalogue space, removing every Brenk match deletes a "
+            "third of the library over anilines alone.\n"
+            "Also adds the Bemis-Murcko scaffold. Works from SMILES; no poses "
+            "needed.")
+        pick.addWidget(self.alerts_box)
         pick.addStretch()
         desc.addLayout(pick)
         desc.addStretch()
@@ -1156,7 +1187,13 @@ class CompoundSelectionPage(QWidget):
     def _predict_selected(self) -> None:
         admet = [k for k, box in self.admet_boxes.items() if box.isChecked()]
         desc = [k for k, box in self.desc_boxes.items() if box.isChecked()]
-        if not admet and not desc:
+        want_strain = self.strain_box.isChecked()
+        want_alerts = self.alerts_box.isChecked()
+        if want_strain and not engine.has_poses(self.df):
+            self._say("Torsion strain needs 3D poses — load the SDF the docking "
+                      "wrote, not a CSV of SMILES.")
+            return
+        if not admet and not desc and not want_strain and not want_alerts:
             self._say("Tick at least one property to calculate.")
             return
         scope = self.admet_scope.currentData()
@@ -1169,11 +1206,28 @@ class CompoundSelectionPage(QWidget):
         sub_smiles = self.df.loc[mask, engine.SMILES_COL].tolist()
         domain = self.admet_domain.isChecked()
 
+        frame = self.df
+
         def work():
             out = {"mask": mask, "admet": None, "desc": None, "note": ""}
+            if want_strain:
+                try:
+                    strain = engine.torsion_strain(frame)
+                    out["desc"] = (strain if out["desc"] is None
+                                   else out["desc"].join(strain))
+                except Exception as exc:
+                    out["note"] = f"Torsion strain failed: {exc}"
             if desc:
                 table = engine.rdkit_properties(all_smiles)
-                out["desc"] = table[desc]
+                out["desc"] = (table[desc] if out["desc"] is None
+                               else out["desc"].join(table[desc]))
+            if want_alerts:
+                try:
+                    alerts = engine.substructure_alerts(all_smiles)
+                    out["desc"] = (alerts if out["desc"] is None
+                                   else out["desc"].join(alerts))
+                except Exception as exc:
+                    out["note"] = f"Substructure alerts failed: {exc}"
             if admet:
                 try:
                     out["admet"] = engine.predict_admet(sub_smiles, admet, domain=domain)
@@ -1181,8 +1235,9 @@ class CompoundSelectionPage(QWidget):
                     out["note"] = f"ADMET failed: {type(exc).__name__}: {exc}"
             return out
 
-        self._async(f"Calculating {len(admet) + len(desc)} propert"
-                    f"{'y' if len(admet) + len(desc) == 1 else 'ies'}", work, self._predict_done)
+        n_props = len(admet) + len(desc) + (1 if want_strain else 0) + (1 if want_alerts else 0)
+        self._async(f"Calculating {n_props} propert"
+                    f"{'y' if n_props == 1 else 'ies'}", work, self._predict_done)
 
     def _predict_done(self, result) -> None:
         out = self.df.copy()

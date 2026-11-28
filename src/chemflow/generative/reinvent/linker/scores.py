@@ -32,10 +32,11 @@ PROPERTY_COLUMNS = [
     ("sa", "SA score", "{:.2f}"),
 ]
 FIT_COLUMNS = [
-    ("fit_ok", "3D fit", "{}"),
+    ("fit_status", "3D fit", "{}"),
     ("fit_clashes", "Clashes", "{:d}"),
     ("fit_min_dist", "Min dist (A)", "{:.2f}"),
     ("fit_strain", "Strain (kcal/mol)", "{:.1f}"),
+    ("fit_note", "Fit note", "{}"),
 ]
 
 

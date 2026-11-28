@@ -37,6 +37,7 @@ _SCORE_DIRECTION = {
     # GNINA (see alchemfold.gnina.batch)
     "cnn_affinity": True,          # predicted pK — higher = tighter
     "cnn_score": True,             # CNN pose quality 0..1 — higher = more plausible
+    "cnn_vs": True,                # CNNscore x CNNaffinity (gnina's CNN_VS) — higher
     "affinity": False,             # empirical Vina/Vinardo kcal/mol — lower = better
 }
 
@@ -46,7 +47,7 @@ _AUTO_METRIC = {
     "diffdock": ("confidence",),
     # CNNaffinity ranks COMPOUNDS against each other; CNNscore only says whether a
     # pose is geometrically plausible, so it is the fallback, not the default.
-    "gnina": ("cnn_affinity", "cnn_score", "affinity"),
+    "gnina": ("cnn_affinity", "cnn_score", "cnn_vs", "affinity"),
 }
 
 
