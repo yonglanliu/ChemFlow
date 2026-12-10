@@ -38,7 +38,8 @@ class ProcessConsole(QWidget):
         self.cancel = QPushButton("Stop")
         self.cancel.setObjectName("Danger")
         self.cancel.setEnabled(False)
-        self.cancel.clicked.connect(self.process.terminate)
+        self._terminating = False
+        self.cancel.clicked.connect(self._stop)
 
         bar = QHBoxLayout()
         bar.addWidget(self.status)
@@ -62,6 +63,38 @@ class ProcessConsole(QWidget):
 
     def set_status(self, text: str) -> None:
         self.status.setText(text)
+
+    def _busy(self) -> bool:
+        """True (with a visible warning) if a task is still running.
+
+        This used to raise RuntimeError inside a Qt slot, which PySide swallows —
+        every button then looked dead while e.g. a long local ``openfe ... run``
+        was still going. Tell the user instead.
+        """
+        if self.process.state() == QProcess.ProcessState.NotRunning:
+            return False
+        msg = ("A task is still running — wait for it to finish, or press Stop "
+               "(Stop twice force-kills it).")
+        self.output.appendPlainText("\n[!] " + msg)
+        self.status.setText("Busy: a task is already running")
+        try:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, "Task already running", msg)
+        except Exception:
+            pass
+        return True
+
+    def _stop(self) -> None:
+        """Terminate; a second press (or a process ignoring SIGTERM) kills it."""
+        if self.process.state() == QProcess.ProcessState.NotRunning:
+            return
+        if getattr(self, "_terminating", False):
+            self.process.kill()
+            self.output.appendPlainText("\n[!] Process killed.")
+            return
+        self._terminating = True
+        self.process.terminate()
+        self.output.appendPlainText("\n[!] Stop requested (press Stop again to force-kill).")
 
     def run(self, arguments: list[str]) -> None:
         self.run_module("chemflow.cli.main", arguments)
@@ -126,8 +159,8 @@ class ProcessConsole(QWidget):
     def run_module(self, module: str, arguments: list[str], *, python: str | None = None,
                    cwd: str | None = None) -> None:
         """Run ``python -m <module> <arguments>`` (defaults to this interpreter)."""
-        if self.process.state() != QProcess.ProcessState.NotRunning:
-            raise RuntimeError("A ChemFlow task is already running.")
+        if self._busy():
+            return
         interpreter = python or sys.executable
         command = ["-m", module, *arguments]
         if cwd:
@@ -140,8 +173,8 @@ class ProcessConsole(QWidget):
 
     def run_program(self, program: str, arguments: list[str], *, cwd: str | None = None) -> None:
         """Run an arbitrary external program (e.g. ``sbatch``), optionally in ``cwd``."""
-        if self.process.state() != QProcess.ProcessState.NotRunning:
-            raise RuntimeError("A ChemFlow task is already running.")
+        if self._busy():
+            return
         if cwd:
             self.process.setWorkingDirectory(cwd)
         self.output.appendPlainText("\n$ " + shlex.join([program, *arguments]))
@@ -157,6 +190,7 @@ class ProcessConsole(QWidget):
         self.output.ensureCursorVisible()
 
     def _finished(self, exit_code: int, _status) -> None:
+        self._terminating = False
         self.status.setText("Complete" if exit_code == 0 else f"Failed ({exit_code})")
         self.cancel.setEnabled(False)
         self.state_changed.emit(False)

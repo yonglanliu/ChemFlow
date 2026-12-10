@@ -71,8 +71,30 @@ def _dark_palette() -> QPalette:
     return palette
 
 
+def _install_excepthook() -> None:
+    """Show uncaught exceptions (e.g. in button slots) instead of failing silently."""
+    import traceback
+
+    previous = sys.excepthook
+
+    def hook(exc_type, exc, tb):
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        sys.stderr.write(text)
+        try:
+            from PySide6.QtWidgets import QMessageBox
+            box = QMessageBox(QMessageBox.Icon.Warning, "Action failed",
+                              f"{exc_type.__name__}: {exc}")
+            box.setDetailedText(text)
+            box.exec()
+        except Exception:
+            previous(exc_type, exc, tb)
+
+    sys.excepthook = hook
+
+
 def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
+    _install_excepthook()
     app.setApplicationName("ChemFlow Studio")
     _logo = PROJECT_ROOT / "assets" / "images" / "chemflow_logo.svg"
     if _logo.is_file():

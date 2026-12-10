@@ -747,7 +747,7 @@ class OpenFEAbfeWorkflowPage(QTabWidget):
             "off_toolkit_backend": self.off_backend.currentText(),
             "partial_charge_method": self.charge_method.currentText(),
             "skip_charge_assignment": self.skip_charge.isChecked(),
-            "small_molecule_forcefield": self.smff.text().strip(),
+            "small_molecule_forcefield": self.smff.currentText().strip(),
             # System
             "membrane_system": self.membrane.isChecked(),
             "complex_box_vectors": parse_box_vectors(self.box_vectors.toPlainText()),
