@@ -1,11 +1,30 @@
-## ChemFlow Installation
+<div align="center">
 
-Refer to the <a href="https://github.com/yonglanliu/ChemFlow/blob/main/INSTALL.md">installation guide</a> for environment setup (conda/mamba), the ChemFlow and AlchemForge/OpenFE environments, the desktop app, and HPC notes.
+<img src="assets/images/chemflow_logo.svg" alt="ChemFlow logo" width="160"/>
 
-ChemFlow uses one conda environment per concern — the docking engines pin
+<h1>🧪&nbsp; ChemFlow &nbsp;🧬</h1>
+
+<h3>Molecular AI Studio</h3>
+
+<p>An extensible AI-powered platform for molecular design, PROTAC design, property
+prediction, virtual screening, free-energy calculations, and cheminformatics.</p>
+
+</div>
+
+---
+
+<div align="center">
+
+<h2>ChemFlow Installation</h2>
+
+<p>Refer to the <a href="https://github.com/yonglanliu/ChemFlow/blob/main/INSTALL.md">installation guide</a> for environment setup (conda/mamba), the ChemFlow and AlchemForge/OpenFE environments, the desktop app, and HPC notes.</p>
+
+<p>ChemFlow uses one conda environment per concern — the docking engines pin
 incompatible Torch versions, and the free-energy stack is kept clear of the ML
 dependencies so it stays solvable on a login node. To see what is available and
-which you already have:
+which you already have:</p>
+
+</div>
 
 ```bash
 chemflow list-available
