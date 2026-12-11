@@ -1,7 +1,3 @@
-<div align="center">
-
----
-
 ## ChemFlow Installation
 
 Refer to the <a href="https://github.com/yonglanliu/ChemFlow/blob/main/INSTALL.md">installation guide</a> for environment setup (conda/mamba), the ChemFlow and AlchemForge/OpenFE environments, the desktop app, and HPC notes.
