@@ -145,9 +145,9 @@ def boltz_kernels_enabled(conf) -> bool:
 def prefer_envs_for(conf) -> tuple[str, ...]:
     """Which sibling conda envs to search first for this run's engine binary.
 
-    ONE ENV PER ENGINE: ``boltz`` (``chemflow boltz-env install``), ``chai``
-    (``chemflow chai-env install``), ``diffdock`` (``chemflow diffdock-env
-    install``) and ``gnina`` (``chemflow gnina-env install``). The old shared
+    ONE ENV PER ENGINE: ``boltz`` (``chemflow install boltz``), ``chai``
+    (``chemflow install chai``), ``diffdock`` (``chemflow install
+    diffdock``) and ``gnina`` (``chemflow install gnina``). The old shared
     ``alchemfold`` env is retired — the AlchemFold CLI itself runs from the
     ``chemflow`` env — but it is kept as the last fallback so existing installs
     keep working.
@@ -195,7 +195,7 @@ def ensure_kernels_or_fallback(command: list[str], conf) -> list[str]:
     print(f"WARNING: {command[0]} cannot import cuequivariance_torch, so the GPU "
           "kernels are unavailable in that environment. Falling back to the "
           "pure-PyTorch path for this run.\n"
-          "         Install them with `chemflow boltz-env install`, or set "
+          "         Install them with `chemflow install boltz`, or set "
           "no_kernels: true to silence this.", flush=True)
     return [*command, "--no_kernels"]
 

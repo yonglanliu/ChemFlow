@@ -81,7 +81,7 @@ reinvent:
 boltz:
   command: boltz
 
-diffdock:                 # DiffDock-L (own conda env + cloned repo; `chemflow diffdock-env install`)
+diffdock:                 # DiffDock-L (own conda env + cloned repo; `chemflow install diffdock`)
   python: null            # e.g. <conda-prefix>/envs/diffdock/bin/python  (null = auto-detect)
   dir: null               # e.g. <ChemFlow>/DiffDock                       (null = auto-detect)
 
@@ -136,7 +136,7 @@ def _get(config: dict, dotted: str):
 
 
 def _recorded_diffdock() -> dict[str, str]:
-    """``dir``/``python`` written by ``chemflow diffdock-env install`` (stdlib-only parse)."""
+    """``dir``/``python`` written by ``chemflow install diffdock`` (stdlib-only parse)."""
     import re
 
     out: dict[str, str] = {}
@@ -152,7 +152,7 @@ def _recorded_diffdock() -> dict[str, str]:
 
 
 def _recorded_gnina() -> dict[str, str]:
-    """``dir``/``binary``/``edition``/``python`` written by ``chemflow gnina-env install``."""
+    """``dir``/``binary``/``edition``/``python`` written by ``chemflow install gnina``."""
     import re
 
     out: dict[str, str] = {}
@@ -187,7 +187,7 @@ def apply_env(config: dict | None = None, environ: dict | None = None) -> dict[s
         expand = dotted.endswith(("python", "rosetta3", "diffdock.dir")) or text.startswith("~")
         env[var] = str(Path(text).expanduser()) if expand else text
         applied[var] = env[var]
-    # DiffDock: also honour the location `chemflow diffdock-env install` recorded
+    # DiffDock: also honour the location `chemflow install diffdock` recorded
     # (~/.config/chemflow/diffdock.yaml), unless the shell / tools file already set it.
     for key, var in (("python", "CHEMFLOW_DIFFDOCK_PYTHON"), ("dir", "CHEMFLOW_DIFFDOCK_DIR")):
         if not env.get(var):

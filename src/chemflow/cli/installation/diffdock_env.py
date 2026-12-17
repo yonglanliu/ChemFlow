@@ -1,18 +1,18 @@
-"""``chemflow diffdock-env`` — install DiffDock-L in its OWN conda env.
+"""``chemflow install diffdock`` — install DiffDock-L in its OWN conda env.
 
 DiffDock-L (gcorso/DiffDock) is a GitHub project that needs the PyTorch-Geometric stack, so it
 lives in a dedicated env (default name ``diffdock``) — never inside ``alchemfold``. This
 command creates that env from ``env/environment-diffdock.yaml``, clones the DiffDock repo, and
 records where both are so AlchemFold / the desktop can run it::
 
-    chemflow diffdock-env install                              # env + <ChemFlow>/DiffDock (CUDA 12.1 wheels)
-    chemflow diffdock-env install --cuda 11.8                  # use cu118 torch + PyG wheels
-    chemflow diffdock-env install --profile repo               # use <dir>/environment.yml instead
-    chemflow diffdock-env install --dry-run                    # print the commands only
-    chemflow diffdock-env install --no-link-chemflow           # skip `pip install -e chemflow` in the env
-    chemflow diffdock-env status                               # env, repo, models, GPU
-    chemflow diffdock-env gpu-test [--dock]                    # GPU + compiled ops (+ tiny real docking)
-    chemflow diffdock-env warmup                               # first run: downloads models/ESM2,
+    chemflow install diffdock                              # env + <ChemFlow>/DiffDock (CUDA 12.1 wheels)
+    chemflow install diffdock --cuda 11.8                  # use cu118 torch + PyG wheels
+    chemflow install diffdock --profile repo               # use <dir>/environment.yml instead
+    chemflow install diffdock --dry-run                    # print the commands only
+    chemflow install diffdock --no-link-chemflow           # skip `pip install -e chemflow` in the env
+    chemflow install diffdock status                               # env, repo, models, GPU
+    chemflow install diffdock gpu-test [--dock]                    # GPU + compiled ops (+ tiny real docking)
+    chemflow install diffdock warmup                               # first run: downloads models/ESM2,
                                                                #   builds SO(2)/SO(3) tables (needs internet)
 
 The recorded location is ``~/.config/chemflow/diffdock.yaml`` (keys ``dir`` and ``python``);
@@ -56,7 +56,7 @@ def _repo_root() -> Path:
     for parent in here.parents:
         if (parent / "env" / "environment-diffdock.yaml").is_file():
             return parent
-    return here.parents[3]
+    return here.parents[4]
 
 
 def _env_exists(tool: str, env: str) -> bool:
@@ -104,7 +104,7 @@ def env_commands(env: str, yaml_path: str, *, tool: str, exists: bool) -> list[l
 def write_location(repo_dir: Path, python: str) -> Path:
     _CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     _CONFIG_FILE.write_text(
-        "# written by `chemflow diffdock-env install`\n"
+        "# written by `chemflow install diffdock`\n"
         f'dir: "{repo_dir}"\n'
         f'python: "{python}"\n', encoding="utf-8")
     return _CONFIG_FILE
@@ -198,7 +198,7 @@ def _install(args) -> int:
         print(f"\nNote: DiffDock is under your HOME ({repo_dir}); the models + ESM2 weights "
               "(a few GB) count against its quota. Use --dir <big disk>/DiffDock to avoid that.")
     print(f"\nDiffDock-L env '{args.env}' is ready. Next, on a node WITH internet run once:\n"
-          f"    chemflow diffdock-env warmup\n"
+          f"    chemflow install diffdock warmup\n"
           f"(downloads the DiffDock-L models + ESM2 weights and builds the lookup tables).")
     return 0
 
@@ -256,7 +256,7 @@ def _warmup(args) -> int:
         tool = _conda_tool()
         python = _env_python(tool, args.env) if tool else None
     if not (repo_dir / "inference.py").is_file() or not python:
-        print("error: DiffDock not installed — run `chemflow diffdock-env install` first.",
+        print("error: DiffDock not installed — run `chemflow install diffdock` first.",
               file=sys.stderr)
         return 1
     example = repo_dir / "data" / "protein_ligand_example.csv"
@@ -391,7 +391,7 @@ def _gpu_test(args) -> int:
 
     repo_dir, python = _resolve_install(args)
     if not python or not (repo_dir / "inference.py").is_file():
-        print("error: DiffDock not installed — run `chemflow diffdock-env install` first.",
+        print("error: DiffDock not installed — run `chemflow install diffdock` first.",
               file=sys.stderr)
         return 1
     print(f"== DiffDock-L GPU test ==\nenv python: {python}\nrepo:       {repo_dir}")
@@ -441,12 +441,12 @@ def _gpu_test(args) -> int:
     return 0 if all_ok else 1
 
 
-def add_diffdock_env_parser(subparsers) -> None:
+def add_diffdock_install_parser(subparsers) -> None:
     parser = subparsers.add_parser(
-        "diffdock-env", help="Install DiffDock-L in its own conda env (separate from alchemfold)")
-    commands = parser.add_subparsers(dest="diffdock_env_command", required=True)
+        "diffdock", help="Install DiffDock-L in its own conda env (separate from alchemfold)")
+    commands = parser.add_subparsers(dest="diffdock_env_command", required=False, metavar="[ACTION]")
 
-    install = commands.add_parser("install", help="Create the env and clone the DiffDock repo")
+    install = parser   # `chemflow install diffdock` IS the install action
     install.add_argument("--env", default=_DEFAULT_ENV, help=f"conda env name (default {_DEFAULT_ENV})")
     install.add_argument("--dir", default=None,
                          help="where to clone DiffDock (default: $CHEMFLOW_DIFFDOCK_DIR, else "

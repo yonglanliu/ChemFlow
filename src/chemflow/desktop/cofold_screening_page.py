@@ -798,7 +798,7 @@ class CofoldScreeningPage(QWidget):
             "bottleneck). OFF by default (pure-PyTorch path — works everywhere). They "
             "conflict with chai's torch<2.7 pin, so Boltz-2 has its OWN env: "
             "install it from Environments -> 'Boltz-2 — co-folding / docking' "
-            "(chemflow boltz-env install).")
+            "(chemflow install boltz).")
         opts_row.addWidget(self.use_kernels)
         self._boltz_env_label = QLabel("engine env:")
         self.boltz_env = QLineEdit("boltz")

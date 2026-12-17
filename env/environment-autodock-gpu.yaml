@@ -1,0 +1,67 @@
+name: autodock-gpu
+
+# AutoDock-GPU — AutoDock 4 on a GPU, plus the tools that feed it.
+#
+#     chemflow install autodock-gpu            # env + build the binary from source
+#     chemflow install autodock-gpu status     # binary, NUMWI, GPU, autogrid4
+#
+# WHAT THIS IS NOT: a GPU build of AutoDock Vina. AutoDock-GPU implements the
+# AUTODOCK 4 scoring function and reads precomputed grid maps; Vina has its own
+# scoring function, takes a box at run time, and upstream is CPU-only. Keep the
+# two apart when comparing scores — AD4 and Vina energies are not interchangeable.
+#
+# THE PIPELINE this env supports:
+#     receptor PDB --(Meeko)-------------> receptor PDBQT + .gpf
+#     .gpf         --(autogrid4)---------> .maps.fld and one .map per atom type
+#     ligand SDF   --(Meeko)-------------> ligand PDBQT
+#     maps + ligands --(autodock_gpu_NNwi)-> .dlg  --(Meeko mk_export)--> SDF
+#
+# THE BINARY is built from source (ccsb-scripps/AutoDock-GPU) because the work
+# group size is compiled in: `make DEVICE=CUDA NUMWI=64` gives autodock_gpu_64wi.
+# This env supplies nvcc and the CUDA runtime so that build works without a
+# system CUDA toolkit. On a machine where CUDA is already loaded as a module,
+# `chemflow install autodock-gpu --no-cuda-toolkit` keeps the env small and
+# uses the module instead.
+
+channels:
+  - conda-forge
+  - bioconda
+
+dependencies:
+  - python=3.11
+  - pip
+  - setuptools>=80
+  - wheel
+
+  # --- building AutoDock-GPU ------------------------------------------------------
+  - make
+  - cmake
+  - git
+  - c-compiler
+  - cxx-compiler
+  # nvcc and the CUDA runtime/headers the build links against. Pinned to the 12
+  # series to match current drivers; swap for 11.8 on an older cluster.
+  - cuda-version=12.*
+  - cuda-nvcc
+  - cuda-cudart-dev
+  - cuda-libraries-dev
+  # OpenCL is the alternative backend (DEVICE=OCLGPU) on non-NVIDIA cards.
+  - ocl-icd-system
+
+  # --- grid maps -------------------------------------------------------------------
+  # autogrid4 computes the per-atom-type maps AutoDock 4 scores against. Without
+  # it there is nothing for the engine to read.
+  - autogrid
+
+  # --- preparation and export --------------------------------------------------------
+  - meeko>=0.5           # PDBQT in, and mk_export back out to SDF
+  - "rdkit>=2023.09"
+  - openbabel>=3.1
+  - biopython
+
+  # --- the usual scripting set --------------------------------------------------------
+  - numpy
+  - pandas
+  - pyyaml
+  - tqdm
+  - scipy

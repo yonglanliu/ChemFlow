@@ -5,12 +5,12 @@ name: pymol
 # TWO EDITIONS, and you only need this file for one of them:
 #
 #   open-source  PyMOL (this file). Free, installs from conda-forge, no licence key.
-#                  chemflow pymol-env install
-#                  chemflow pymol-env install --edition open-source
+#                  chemflow install pymol
+#                  chemflow install pymol --edition open-source
 #
 #   licensed     Incentive PyMOL from Schrodinger (what many sites already have).
 #                Do NOT create this env — just tell ChemFlow where it is:
-#                  chemflow pymol-env install --edition licensed --pymol /path/to/pymol
+#                  chemflow install pymol --edition licensed --pymol /path/to/pymol
 #                It is recorded in ~/.config/chemflow/pymol.yaml and used as-is, so your
 #                licence, plugins and settings are untouched.
 #

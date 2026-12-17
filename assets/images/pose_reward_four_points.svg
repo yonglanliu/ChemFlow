@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 820" width="1160" height="820" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f855a"/>
+    </marker>
+    <marker id="arrowr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="arrowv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#9d4edd"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1160" height="820" fill="#ffffff"/>
+
+  <text x="24" y="40" font-size="22" font-weight="600" fill="#1f2933">The four reference points of the pose reward</text>
+  <text x="24" y="64" font-size="13.5" fill="#64748b">During steering only the <tspan font-style="italic">linker fragment</tspan> is embedded — the warheads are not in it. So the reward cannot superimpose on warhead atoms; it uses four points derived from them.</text>
+
+  <!-- ============ PANEL A ============ -->
+  <rect x="24" y="86" width="680" height="396" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="44" y="114" font-size="15" font-weight="600" fill="#1f2933">A · Where the four points come from</text>
+
+  <!-- warhead A -->
+  <circle cx="140" cy="300" r="46" fill="#d8f0e2" stroke="#2f855a" stroke-width="2"/>
+  <text x="140" y="305" font-size="12" fill="#1f2933" text-anchor="middle">warhead A</text>
+  <text x="140" y="366" font-size="11" fill="#64748b" text-anchor="middle">(rigid, in its pocket)</text>
+
+  <!-- exit vector A -->
+  <line x1="182" y1="288" x2="300" y2="253" stroke="#2f855a" stroke-width="1.6"
+        stroke-dasharray="4 3" marker-end="url(#arrowg)"/>
+  <circle cx="182" cy="288" r="5" fill="#2f855a"/>
+  <text x="166" y="268" font-size="11.5" fill="#2f855a" text-anchor="end">A₁</text>
+  <text x="300" y="240" font-size="11" fill="#2f855a">u₁ (exit direction)</text>
+
+  <!-- the two target points on vector A -->
+  <circle cx="195" cy="284" r="5.5" fill="#ffffff" stroke="#b45309" stroke-width="2"/>
+  <circle cx="228" cy="274" r="6.5" fill="#2b6cb0"/>
+  <text x="196" y="318" font-size="11" fill="#b45309" text-anchor="middle">H₁ref</text>
+  <text x="236" y="256" font-size="11" fill="#2b6cb0">L₁ref</text>
+
+  <!-- warhead B -->
+  <circle cx="580" cy="340" r="46" fill="#efe0fb" stroke="#9d4edd" stroke-width="2"/>
+  <text x="580" y="345" font-size="12" fill="#1f2933" text-anchor="middle">warhead B</text>
+  <text x="580" y="406" font-size="11" fill="#64748b" text-anchor="middle">(rigid, in its pocket)</text>
+
+  <line x1="538" y1="330" x2="420" y2="300" stroke="#9d4edd" stroke-width="1.6"
+        stroke-dasharray="4 3" marker-end="url(#arrowv)"/>
+  <circle cx="538" cy="330" r="5" fill="#9d4edd"/>
+  <text x="556" y="318" font-size="11.5" fill="#9d4edd">A₂</text>
+  <text x="408" y="288" font-size="11" fill="#9d4edd" text-anchor="end">u₂</text>
+
+  <circle cx="525" cy="327" r="5.5" fill="#ffffff" stroke="#b45309" stroke-width="2"/>
+  <circle cx="491" cy="318" r="6.5" fill="#2b6cb0"/>
+  <text x="528" y="360" font-size="11" fill="#b45309" text-anchor="middle">H₂ref</text>
+  <text x="484" y="300" font-size="11" fill="#2b6cb0" text-anchor="end">L₂ref</text>
+
+  <!-- the linker fragment being fitted -->
+  <path d="M 228 274 C 290 240, 340 356, 400 320 C 440 296, 462 338, 491 318"
+        fill="none" stroke="#2b6cb0" stroke-width="3"/>
+  <text x="352" y="214" font-size="12" fill="#2b6cb0" text-anchor="middle">the linker fragment (embedded on its own, ~30 conformers)</text>
+  <text x="352" y="232" font-size="11.5" fill="#64748b" text-anchor="middle">each conformer is rigidly superimposed onto the four points</text>
+
+  <text x="44" y="446" font-size="12.5" fill="#334155">Blue = where the linker's first and last atoms should be. Orange = where the</text>
+  <text x="44" y="464" font-size="12.5" fill="#334155">placeholder hydrogens should be (they stand in for A₁ and A₂ in the fragment).</text>
+
+  <!-- ============ PANEL B ============ -->
+  <rect x="724" y="86" width="412" height="396" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="744" y="114" font-size="15" font-weight="600" fill="#1f2933">B · The two distances, one warhead</text>
+
+  <line x1="770" y1="220" x2="1100" y2="220" stroke="#2f855a" stroke-width="1.6"
+        stroke-dasharray="4 3" marker-end="url(#arrowg)"/>
+  <circle cx="770" cy="220" r="7" fill="#2f855a"/>
+  <text x="770" y="250" font-size="11.5" fill="#2f855a" text-anchor="middle">A₁</text>
+  <text x="770" y="266" font-size="10.5" fill="#64748b" text-anchor="middle">attachment atom</text>
+
+  <circle cx="811" cy="220" r="7" fill="#ffffff" stroke="#b45309" stroke-width="2"/>
+  <text x="811" y="196" font-size="11.5" fill="#b45309" text-anchor="middle">H₁ref</text>
+
+  <circle cx="920" cy="220" r="8" fill="#2b6cb0"/>
+  <text x="920" y="196" font-size="11.5" fill="#2b6cb0" text-anchor="middle">L₁ref</text>
+
+  <text x="1010" y="210" font-size="11" fill="#2f855a">u₁</text>
+
+  <!-- dimension: 1.5 from A1 to L1 -->
+  <line x1="770" y1="300" x2="920" y2="300" stroke="#475569" stroke-width="1.2"
+        marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <line x1="770" y1="228" x2="770" y2="304" stroke="#cbd5e1" stroke-width="1"/>
+  <line x1="920" y1="230" x2="920" y2="304" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="845" y="292" font-size="11.5" fill="#334155" text-anchor="middle">1.5 Å</text>
+  <text x="845" y="320" font-size="10.5" fill="#64748b" text-anchor="middle">a normal C–C bond</text>
+
+  <!-- dimension: 1.09 from H1 to L1 -->
+  <line x1="811" y1="160" x2="920" y2="160" stroke="#475569" stroke-width="1.2"
+        marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <line x1="811" y1="156" x2="811" y2="212" stroke="#cbd5e1" stroke-width="1"/>
+  <line x1="920" y1="156" x2="920" y2="210" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="866" y="150" font-size="11.5" fill="#334155" text-anchor="middle">1.09 Å</text>
+  <text x="866" y="134" font-size="10.5" fill="#64748b" text-anchor="middle">a normal C–H bond</text>
+
+  <text x="744" y="368" font-size="12.5" fill="#334155">L₁ref = A₁ + 1.5·u₁ — where the linker's first</text>
+  <text x="744" y="386" font-size="12.5" fill="#334155">atom sits if it bonds to A₁ properly.</text>
+  <text x="744" y="412" font-size="12.5" fill="#334155">H₁ref = L₁ref − 1.09·u₁ — where the fragment's</text>
+  <text x="744" y="430" font-size="12.5" fill="#334155">placeholder H sits, i.e. back towards A₁.</text>
+  <text x="744" y="458" font-size="11.5" fill="#64748b">Same construction on warhead B → four points total.</text>
+
+  <!-- ============ PANEL C ============ -->
+  <rect x="24" y="502" width="1112" height="236" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="44" y="530" font-size="15" font-weight="600" fill="#1f2933">C · Why four points and not two</text>
+
+  <!-- left: two points -->
+  <rect x="48" y="546" width="520" height="140" rx="8" fill="#fef6f6" stroke="#f0c9c9"/>
+  <text x="68" y="570" font-size="13" font-weight="600" fill="#b91c1c">two points — only length is tested</text>
+
+  <circle cx="140" cy="624" r="7" fill="#2b6cb0"/>
+  <text x="140" y="654" font-size="10.5" fill="#2b6cb0" text-anchor="middle">L₁ref</text>
+  <circle cx="420" cy="624" r="7" fill="#2b6cb0"/>
+  <text x="420" y="654" font-size="10.5" fill="#2b6cb0" text-anchor="middle">L₂ref</text>
+  <path d="M 140 624 C 190 582, 250 666, 300 606 C 346 566, 386 648, 420 624"
+        fill="none" stroke="#b91c1c" stroke-width="2.5"/>
+  <text x="470" y="604" font-size="11.5" fill="#b91c1c">RMSD ≈ 0</text>
+  <text x="470" y="620" font-size="11.5" fill="#b91c1c">score 1.0</text>
+  <text x="68" y="676" font-size="11" fill="#334155">A linker that leaves in the <tspan font-weight="600">wrong direction</tspan> still hits both points.</text>
+
+  <!-- right: four points -->
+  <rect x="592" y="546" width="520" height="140" rx="8" fill="#f5faf7" stroke="#bfddc9"/>
+  <text x="612" y="570" font-size="13" font-weight="600" fill="#2f855a">four points — direction is tested too</text>
+
+  <circle cx="684" cy="624" r="7" fill="#2b6cb0"/>
+  <circle cx="650" cy="634" r="5.5" fill="#ffffff" stroke="#b45309" stroke-width="2"/>
+  <circle cx="964" cy="624" r="7" fill="#2b6cb0"/>
+  <circle cx="998" cy="634" r="5.5" fill="#ffffff" stroke="#b45309" stroke-width="2"/>
+  <text x="650" y="660" font-size="10.5" fill="#b45309" text-anchor="middle">H₁ref</text>
+  <text x="998" y="660" font-size="10.5" fill="#b45309" text-anchor="middle">H₂ref</text>
+  <path d="M 684 624 C 734 582, 794 666, 844 606 C 890 566, 930 648, 964 624"
+        fill="none" stroke="#2f855a" stroke-width="2.5"/>
+  <circle cx="712" cy="600" r="5.5" fill="#ffffff" stroke="#b91c1c" stroke-width="2"/>
+  <line x1="706" y1="606" x2="658" y2="628" stroke="#b91c1c" stroke-width="1.4" marker-end="url(#arrowr)"/>
+  <text x="730" y="592" font-size="10.5" fill="#b91c1c">its H is here</text>
+  <text x="612" y="676" font-size="11" fill="#334155">The placeholder H lands on the wrong side → large RMSD → low score.</text>
+
+  <!-- footer -->
+  <rect x="24" y="754" width="1112" height="48" rx="8" fill="#eef4fb" stroke="#bcd3ec"/>
+  <text x="44" y="778" font-size="12.5" fill="#1f2933">The best conformer's RMSD over the four points becomes the geometry score: <tspan font-family="Menlo, Consolas, monospace">exp(−½·(rmsd/σ)²)</tspan> with σ = 0.6 Å — so 1.0 at a perfect match, ~0.6 at 0.6 Å, ~0.14 at 1.2 Å.</text>
+  <text x="44" y="796" font-size="12" fill="#64748b">This is a proxy for ranking thousands of molecules per RL step. The constrained 3D fit, which superimposes on every real warhead atom, is the final judge.</text>
+</svg>

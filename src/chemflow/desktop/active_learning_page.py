@@ -82,13 +82,13 @@ _ENGINE_UI = {
              "sees its poses, so GNINA rescoring is not available with this engine."),
     "gnina": ("GNINA (CNN docking)", "receptor .pdb", "",
               "--gnina-autobox-ligand crystal_ligand.sdf --gnina-exhaustiveness 8",
-              "CNN-scored docking in its own env (chemflow gnina-env install) — no wrapper "
+              "CNN-scored docking in its own env (chemflow install gnina) — no wrapper "
               "script, ChemFlow drives it directly. It REQUIRES a box: give "
               "--gnina-autobox-ligand (a crystal ligand marking the site) or an explicit "
               "--gnina-center/--gnina-size in options. Reports CNNaffinity (higher = better) "
               "plus CNNscore and the Vina-style affinity in kcal/mol."),
     "diffdock": ("DiffDock-L (pose confidence)", "receptor .pdb", "", "--samples 10 --steps 20",
-                 "Blind docking in its own env (chemflow diffdock-env install) — no box. Its "
+                 "Blind docking in its own env (chemflow install diffdock) — no box. Its "
                  "score rates whether the POSE looks right, not how tightly the compound "
                  "binds, so it is a weak objective on its own: keep GNINA rescoring on, or "
                  "use DiffDock as the cheap gate on the Acquire step instead."),

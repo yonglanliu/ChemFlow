@@ -23,7 +23,7 @@ python -m pip install ./pmx --no-deps --no-build-isolation  # PMX (GROMACS hybri
 ```
 
 or run `scripts/dev_install.sh` to link everything in editable (development)
-mode; it skips PMX if it is already importable. `chemflow fe-env install`
+mode; it skips PMX if it is already importable. `chemflow install alchemforge`
 (what the desktop **Environments** page runs) installs the same pinned packages.
 
 Linux HPC on NVIDIA GPU nodes: use the headless CUDA 12.6 environment instead.

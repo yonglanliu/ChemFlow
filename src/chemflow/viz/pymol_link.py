@@ -11,7 +11,7 @@ Poses therefore accumulate, which is the point: you can align two of them, colou
 apart, and keep looking at the same pocket from the same angle while you click through a
 results table.
 
-Both PyMOL editions work. The open-source build (``chemflow pymol-env install``) and the
+Both PyMOL editions work. The open-source build (``chemflow install pymol``) and the
 licensed Incentive build both support ``-R``; which one gets used is recorded in
 ``~/.config/chemflow/pymol.yaml`` and resolved by :func:`find_pymol`.
 
@@ -66,7 +66,7 @@ def recorded() -> dict:
 def write_location(binary: str, edition: str, port: int = DEFAULT_PORT) -> Path:
     _CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     _CONFIG_FILE.write_text(
-        "# written by `chemflow pymol-env install`\n"
+        "# written by `chemflow install pymol`\n"
         f'binary: "{binary}"\n'
         f'edition: "{edition}"\n'
         f"port: {int(port)}\n", encoding="utf-8")
@@ -197,8 +197,8 @@ def launch(binary: str | None = None, port: int | None = None,
     if not exe:
         raise PymolError(
             "PyMOL was not found. Install the open-source build with "
-            "`chemflow pymol-env install`, or register a licensed one with "
-            "`chemflow pymol-env install --edition licensed --pymol /path/to/pymol`.")
+            "`chemflow install pymol`, or register a licensed one with "
+            "`chemflow install pymol --edition licensed --pymol /path/to/pymol`.")
     command = [exe, "-R"]
     if port != DEFAULT_PORT:
         # PyMOL reads the RPC port from this variable; -R itself takes no port argument.

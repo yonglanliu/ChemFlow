@@ -40,7 +40,7 @@ DEFAULTS: dict[str, Any] = {
     "recycling_steps": 3,         # boltz --recycling_steps / chai --num-trunk-recycles
     "sampling_steps": 200,        # boltz only
     "no_kernels": False,          # boltz only: kernels ON by default (needs the
-                                  # boltz env from `chemflow boltz-env install`)
+                                  # boltz env from `chemflow install boltz`)
                                   # without the cuequivariance/trifast kernels (which
                                   # conflict with chai's torch<2.7). Set false in a
                                   # boltz-only env that has the kernels installed.
@@ -58,7 +58,7 @@ DEFAULTS: dict[str, Any] = {
     # --- Chai-1 specific ---
     "chai_command": "chai-lab",
     # --- DiffDock specific (diffusion docking into a receptor STRUCTURE) ---
-    # DiffDock-L lives in its OWN env (chemflow diffdock-env install), not in alchemfold.
+    # DiffDock-L lives in its OWN env (chemflow install diffdock), not in alchemfold.
     # diffdock_command: null => "<diffdock env python> -m inference" run from diffdock_dir.
     "diffdock_command": None,
     "diffdock_python": None,       # interpreter of the diffdock env (auto-detected)
@@ -72,7 +72,7 @@ DEFAULTS: dict[str, Any] = {
     "diffdock_model_dir": None,
     "diffdock_config": None,
     # --- GNINA specific (CNN-scored docking in a BOX; smina/Vina fork) ---
-    # GNINA lives in its OWN env + a ~2 GB static binary (chemflow gnina-env install).
+    # GNINA lives in its OWN env + a ~2 GB static binary (chemflow install gnina).
     # gnina_binary: null => auto-detected (recorded file, $CHEMFLOW_GNINA_BINARY, the
     # 'gnina' conda env, <ChemFlow root>/gnina, then PATH). Always point this at the
     # WRAPPER the installer writes, not at gnina.bin — the wrapper supplies cuDNN 9.
@@ -1247,7 +1247,7 @@ def _gnina_block(*, engine: str, mode: str, exhaustiveness, num_modes, cnn_scori
     out = ["# --- GNINA (engine: gnina): CNN-scored docking inside a BOX ---------\n"]
     if active:
         out.append("# Needs: receptor_pdb above, plus a box (one of the four options below).\n"
-                   "# Install with `chemflow gnina-env install`; the binary is auto-detected.\n")
+                   "# Install with `chemflow install gnina`; the binary is auto-detected.\n")
     if binary:
         out.append(line(f'gnina_binary: "{binary}"'))
     else:
@@ -1558,7 +1558,7 @@ def default_yaml_text(
         parts.append(f"sampling_steps: {int(sampling_steps)}             # Boltz only\n")
         parts.append(f"no_kernels: {'true' if no_kernels else 'false'}                "
                      "# true = pure-PyTorch (default; works without cuequivariance/trifast). "
-                     "false needs the kernels: `chemflow boltz-env install`\n")
+                     "false needs the kernels: `chemflow install boltz`\n")
     parts.append("override: false\n")
     parts.append("keep_raw: false                 # true = keep the engine's raw output after a "
                  "run (default: delete what finished OK)\n")
@@ -1597,7 +1597,7 @@ def default_yaml_text(
 
     if is_diffdock:
         parts.append(
-            "# DiffDock-L runs from its OWN env (chemflow diffdock-env install); "
+            "# DiffDock-L runs from its OWN env (chemflow install diffdock); "
             "paths are auto-detected:\n"
             '# diffdock_python: "/path/to/envs/diffdock/bin/python"\n'
             '# diffdock_dir: "/path/to/DiffDock"\n')

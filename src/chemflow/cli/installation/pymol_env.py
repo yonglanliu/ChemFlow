@@ -1,27 +1,27 @@
-"""``chemflow pymol-env`` — set up the PyMOL viewer ChemFlow Studio drives.
+"""``chemflow install pymol`` — set up the PyMOL viewer ChemFlow Studio drives.
 
 PyMOL comes in two editions and ChemFlow supports both:
 
 * **open-source** — installed here from conda-forge into its own ``pymol`` env::
 
-      chemflow pymol-env install                      # same as --edition open-source
-      chemflow pymol-env install --recreate
+      chemflow install pymol                      # same as --edition open-source
+      chemflow install pymol --recreate
 
 * **licensed** (Incentive PyMOL from Schrodinger) — already on the machine at many sites.
   Nothing is installed; ChemFlow just records where it is, so your licence, plugins and
   settings are left exactly as they are::
 
-      chemflow pymol-env install --edition licensed --pymol /path/to/pymol
-      chemflow pymol-env install --edition licensed          # auto-detect on PATH
+      chemflow install pymol --edition licensed --pymol /path/to/pymol
+      chemflow install pymol --edition licensed          # auto-detect on PATH
 
 Either way the desktop then drives a **persistent session** over PyMOL's XML-RPC server
 (``pymol -R``, port 9123), so poses load into the window you already have open instead of
 spawning a new one per click::
 
-      chemflow pymol-env status            # which PyMOL, is a session live?
-      chemflow pymol-env launch            # start the session now
-      chemflow pymol-env show pose.sdf -r receptor.pdb   # push a pose into it
-      chemflow pymol-env stop
+      chemflow install pymol status            # which PyMOL, is a session live?
+      chemflow install pymol launch            # start the session now
+      chemflow install pymol show pose.sdf -r receptor.pdb   # push a pose into it
+      chemflow install pymol stop
 
 The choice is recorded in ``~/.config/chemflow/pymol.yaml`` (``binary``, ``edition``,
 ``port``); ``$CHEMFLOW_PYMOL`` overrides it.
@@ -44,7 +44,7 @@ def _repo_root() -> Path:
     for parent in here.parents:
         if (parent / "env" / "environment-pymol.yaml").is_file():
             return parent
-    return here.parents[3]
+    return here.parents[4]
 
 
 def _conda_tool(prefer_mamba: bool = True) -> str | None:
@@ -91,7 +91,7 @@ def _install_licensed(args) -> int:
     if not binary:
         given = f" (from {args.pymol!r})" if args.pymol else ""
         print(f"error: could not find a licensed PyMOL{given}. Pass its path explicitly:\n"
-              "    chemflow pymol-env install --edition licensed --pymol /path/to/pymol\n"
+              "    chemflow install pymol --edition licensed --pymol /path/to/pymol\n"
               "On macOS you can give the bundle itself "
               "(/Applications/PyMOL.app) — the executable inside is found for you.",
               file=sys.stderr)
@@ -108,7 +108,7 @@ def _install_licensed(args) -> int:
         print("\nwarning: that binary did not run. Check the path and your licence "
               "(Incentive PyMOL needs a valid licence file).", file=sys.stderr)
     print("\nNothing was installed — your existing PyMOL, licence and plugins are untouched.\n"
-          "Next: `chemflow pymol-env launch`, then use 'Open in PyMOL' on the docking page.")
+          "Next: `chemflow install pymol launch`, then use 'Open in PyMOL' on the docking page.")
     return 0
 
 
@@ -156,7 +156,7 @@ def _install_open_source(args) -> int:
     where = pymol_link.write_location(binary, "open-source", args.port)
     print(f"\nOpen-source PyMOL ready\n  env:     {args.env}\n  binary:  {binary}\n"
           f"  version: {version or '(unknown)'}\n  recorded in {where}")
-    print("\nNext: `chemflow pymol-env launch` (or just click 'Open in PyMOL' on the "
+    print("\nNext: `chemflow install pymol launch` (or just click 'Open in PyMOL' on the "
           "docking page — it starts the session for you).")
     return 0
 
@@ -176,14 +176,14 @@ def _status(args) -> int:
     print("PyMOL")
     print(f"  edition   {recorded.get('edition', '(not registered)')}")
     if not binary:
-        print("  binary    NOT found — run `chemflow pymol-env install`")
+        print("  binary    NOT found — run `chemflow install pymol`")
         return 1
     print(f"  binary    {binary}")
     print(f"  version   {_pymol_version(binary) or '(unknown)'}")
     live = pymol_link.is_running(port)
     print(f"  session   {'live on port ' + str(port) if live else 'not running'}")
     if not live:
-        print("            (the desktop starts one on demand; `pymol-env launch` does it now)")
+        print("            (the desktop starts one on demand; `chemflow install pymol launch` does it now)")
     return 0
 
 
@@ -223,14 +223,13 @@ def _show(args) -> int:
     return 0
 
 
-def add_pymol_env_parser(subparsers) -> None:
+def add_pymol_install_parser(subparsers) -> None:
     parser = subparsers.add_parser(
-        "pymol-env",
+        "pymol",
         help="Set up and drive PyMOL (open-source from conda, or your licensed install)")
-    commands = parser.add_subparsers(dest="pymol_env_command", required=True)
+    commands = parser.add_subparsers(dest="pymol_env_command", required=False, metavar="[ACTION]")
 
-    install = commands.add_parser(
-        "install", help="Install open-source PyMOL, or register a licensed one")
+    install = parser   # `chemflow install pymol` IS the install action
     install.add_argument("--edition", choices=["open-source", "licensed"],
                          default="open-source",
                          help="open-source: install pymol-open-source from conda-forge "

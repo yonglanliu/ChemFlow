@@ -54,9 +54,9 @@ torch wheel is large). Set `CHEMFLOW_REINVENT4_DIR` to clone somewhere other tha
 
 ```bash
 conda activate chemflow
-chemflow reinvent-env install --dry-run     # preview
-chemflow reinvent-env install               # run
-chemflow reinvent-env status
+chemflow install reinvent --dry-run     # preview
+chemflow install reinvent               # run
+chemflow install reinvent status
 ```
 
 Useful flags: `--env NAME`, `--reinvent-src /path/to/REINVENT4` (use an existing
@@ -219,6 +219,15 @@ them. Each linker comes back with scores. You need `linkinvent.prior`.
   <img src="../assets/images/linker_pose_reward.svg" alt="Pose-aware linker design — the geometry the reward measures, scoring one molecule, the staged-learning loop, and what happens after steering" width="1000">
 </p>
 
+The geometry term superimposes each linker conformer onto **four** reference points rather
+than two. Two points would test only whether the linker is the right *length*; a linker of
+the right length leaving in the wrong direction would score perfectly. The extra pair fixes
+both exit directions as well:
+
+<p align="center">
+  <img src="../assets/images/pose_reward_four_points.svg" alt="The four reference points: L1ref and L2ref where the linker's end atoms belong, H1ref and H2ref where the fragment's placeholder hydrogens belong, and why two points would not test direction" width="1000">
+</p>
+
 Set **Design type** first, because it changes the defaults for everything below:
 
 * **PROTAC** — the two warheads bind *different* proteins. Linkers are long and
@@ -238,7 +247,7 @@ Set **Design type** first, because it changes the defaults for everything below:
 3. For your own molecules: **Load File…** (SDF/MOL/MOL2/PDB/SMI) or paste a SMILES
    and **Add SMILES**. Everything you load is sent to a live **PyMOL** session
    (started automatically; or press **Open / connect PyMOL**). If PyMOL is not
-   installed, use the Environments page or `chemflow pymol-env install`.
+   installed, use the Environments page or `chemflow install pymol`.
 4. In PyMOL, **left-click one atom on each warhead** (ligand atoms only; the atom
    must carry a hydrogen). The page picks the click up within a second, shows it as
    a sphere (yellow for A, magenta for B), colours that warhead's carbons (green

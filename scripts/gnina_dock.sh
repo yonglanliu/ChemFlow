@@ -47,10 +47,10 @@ CNN_SCORING="${GNINA_CNN_SCORING:-rescore}"   # none | rescore | refinement | al
 SCORE_PROP="${GNINA_SCORE_PROP:-CNNaffinity}" # CNNaffinity | CNNscore | minimizedAffinity
 SEED="${GNINA_SEED:-42}"
 
-# The gnina wrapper written by `chemflow gnina-env install` (it supplies cuDNN 9).
+# The gnina wrapper written by `chemflow install gnina` (it supplies cuDNN 9).
 GNINA="${GNINA_BINARY:-$(command -v gnina || true)}"
 if [ -z "${GNINA}" ]; then
-    echo "gnina not found. Run 'chemflow gnina-env install', or set GNINA_BINARY." >&2
+    echo "gnina not found. Run 'chemflow install gnina', or set GNINA_BINARY." >&2
     exit 1
 fi
 

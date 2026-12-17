@@ -4,7 +4,7 @@
 # the compute stack first with either
 #     mamba env create -f env/environment-alchemforge.yaml      # workstation
 #     conda env create -n alchemforge -f env/environment-alchemforge-hpc.yaml  # HPC GPU
-# or `chemflow fe-env install` (the desktop Environments page), then run this to
+# or `chemflow install alchemforge` (the desktop Environments page), then run this to
 # (re)link the editable sources after a `git pull`.
 #
 # Usage:
@@ -12,7 +12,7 @@
 #     ENV   conda env name          (default: $CHEMFLOW_FE_ENV or "alchemforge")
 #     REPO  repo root to link       (default: this repo, i.e. the script's parent)
 #
-# Mirrors `chemflow fe-env install`'s link step:
+# Mirrors `chemflow install alchemforge`'s link step:
 #   <tool> run -n ENV pip install -e REPO --no-deps --no-build-isolation
 #   <tool> run -n ENV pip install REPO/pmx --no-deps --no-build-isolation
 # PMX is skipped if it already imports in the env.
@@ -41,7 +41,7 @@ if ! "$TOOL" run -n "$ENV_NAME" python -c "" >/dev/null 2>&1; then
   echo "error: conda env '$ENV_NAME' not found (or has no python)." >&2
   echo "       Create it first, e.g.:" >&2
   echo "         mamba env create -f ${REPO}/environment-alchemforge.yaml" >&2
-  echo "       or: chemflow fe-env install --env ${ENV_NAME}" >&2
+  echo "       or: chemflow install alchemforge --env ${ENV_NAME}" >&2
   exit 1
 fi
 

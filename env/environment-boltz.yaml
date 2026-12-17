@@ -11,8 +11,8 @@ name: boltz
 # ONE-CLICK (same result as this file, and what the desktop Environments page
 # "Boltz-2 + GPU kernels" card runs):
 #
-#   chemflow boltz-env install --cuda 12.6
-#   chemflow boltz-env status          # prints the boltz path + whether kernels import
+#   chemflow install boltz --cuda 12.6
+#   chemflow install boltz status          # prints the boltz path + whether kernels import
 #
 # Or by hand:
 #

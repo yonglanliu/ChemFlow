@@ -1,4 +1,4 @@
-"""``chemflow boltz-env`` — a Boltz-2 env WITH the optimized GPU kernels.
+"""``chemflow install boltz`` — a Boltz-2 env WITH the optimized GPU kernels.
 
 Separate from the AlchemFold env on purpose. The kernels (cuEquivariance, and on
 older Boltz the legacy ``trifast``) need a recent PyTorch, while ``chai_lab``
@@ -10,8 +10,8 @@ Note on ``trifast``: Boltz-2 replaced it with cuEquivariance (the old
 not installed, and ``status`` checks whether the installed Boltz references it
 at all before calling that a problem.
 
-    chemflow boltz-env install --cuda 12.6
-    chemflow boltz-env status
+    chemflow install boltz --cuda 12.6
+    chemflow install boltz status
 
 Then in the docking / screening YAML::
 
@@ -327,14 +327,13 @@ def _torch_ok(version: str) -> bool:
     return (major, minor) >= (2, 6)
 
 
-def add_boltz_env_parser(subparsers) -> None:
+def add_boltz_install_parser(subparsers) -> None:
     parser = subparsers.add_parser(
-        "boltz-env",
+        "boltz",
         help="Create a Boltz-2 env WITH the GPU kernels (separate from alchemfold)")
-    commands = parser.add_subparsers(dest="boltz_env_command", required=True)
+    commands = parser.add_subparsers(dest="boltz_env_command", required=False, metavar="[ACTION]")
 
-    install = commands.add_parser(
-        "install", help="Create the env and install boltz[cuda] (kernels included)")
+    install = parser   # `chemflow install boltz` IS the install action
     install.add_argument("--env", default=_DEFAULT_ENV,
                          help=f"conda env name (default {_DEFAULT_ENV})")
     install.add_argument("--channel", default="conda-forge")

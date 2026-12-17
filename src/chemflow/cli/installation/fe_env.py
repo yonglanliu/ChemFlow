@@ -1,4 +1,4 @@
-"""``chemflow fe-env`` — create and link the ONE compute environment.
+"""``chemflow install alchemforge`` (aliases ``fe``, ``gmx``) — create and link the ONE compute environment.
 
 ChemFlow's physics-based engines (OpenFE RBFE/ABFE/SepTop, OpenMM MD, and the
 GROMACS/PMX RBFE pipeline) share a conda env kept separate from ChemFlow's ML
@@ -6,12 +6,12 @@ stack. This builds that single env — named ``alchemforge`` by default — with
 whole compute toolchain and links chemflow into it, so the desktop drives every
 free-energy workflow through one interpreter:
 
-    chemflow fe-env status                 # env present? openfe/gmx/obabel/acpype/pmx?
-    chemflow fe-env install                # create 'alchemforge' + full stack + chemflow
-    chemflow fe-env install --env myenv    # install into an existing env instead
-    chemflow fe-env install --cuda 12.6    # GPU builds (HPC)
-    chemflow fe-env install --staged       # smaller solves (low-memory login nodes; avoids exit -9)
-    chemflow fe-env install --dry-run      # print the commands only
+    chemflow install alchemforge status                 # env present? openfe/gmx/obabel/acpype/pmx?
+    chemflow install alchemforge                # create 'alchemforge' + full stack + chemflow
+    chemflow install alchemforge --env myenv    # install into an existing env instead
+    chemflow install alchemforge --cuda 12.6    # GPU builds (HPC)
+    chemflow install alchemforge --staged       # smaller solves (low-memory login nodes; avoids exit -9)
+    chemflow install alchemforge --dry-run      # print the commands only
 
 The package pins here mirror ``env/environment-alchemforge.yaml`` (a test keeps them in
 sync), so this installer and ``mamba env create -f`` give the same environment.
@@ -148,7 +148,7 @@ def _repo_root() -> Path:
                     return parent
             except OSError:
                 pass
-    return fallback or here.parents[3]
+    return fallback or here.parents[4]
 
 
 def install_commands(env: str, repo: str, *, tool: str, channel: str = "conda-forge",
@@ -299,12 +299,13 @@ def _status(args) -> int:
     return 0
 
 
-def add_fe_env_parser(subparsers, name: str = "fe-env", help: str | None = None) -> None:
+def add_alchemforge_install_parser(subparsers, name: str = "alchemforge", help: str | None = None,
+                                   aliases: tuple[str, ...] = ()) -> None:
     parser = subparsers.add_parser(
-        name, help=help or "Create/link the compute env (OpenFE + GROMACS + OpenMM) for free energy")
-    commands = parser.add_subparsers(dest="fe_env_command", required=True)
+        name, aliases=list(aliases), help=help or "Create/link the compute env (OpenFE + GROMACS + OpenMM) for free energy")
+    commands = parser.add_subparsers(dest="fe_env_command", required=False, metavar="[ACTION]")
 
-    install = commands.add_parser("install", help="Create the env and install the full stack + chemflow")
+    install = parser   # `chemflow install alchemforge` IS the install action
     install.add_argument("--env", default=_DEFAULT_ENV,
                          help=f"conda env name (default {_DEFAULT_ENV})")
     install.add_argument("--channel", default="conda-forge")

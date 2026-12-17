@@ -1,12 +1,12 @@
-"""``chemflow chai-env`` — Chai-1 in its own conda env.
+"""``chemflow install chai`` — Chai-1 in its own conda env.
 
-One env per docking engine: ``boltz`` (``chemflow boltz-env install``),
-``chai`` (here) and ``diffdock`` (``chemflow diffdock-env install``). The shared
+One env per docking engine: ``boltz`` (``chemflow install boltz``),
+``chai`` (here) and ``diffdock`` (``chemflow install diffdock``). The shared
 ``alchemfold`` env is retired — the AlchemFold CLI itself runs from the
 ``chemflow`` env and resolves each engine's executable from the engine's own env.
 
-    chemflow chai-env install --cuda 12.6
-    chemflow chai-env status
+    chemflow install chai --cuda 12.6
+    chemflow install chai status
 
 Chai-1 pins ``torch<2.7``, which is exactly why it cannot share an env with
 Boltz-2's cuEquivariance kernels.
@@ -190,12 +190,12 @@ def _status(args) -> int:
     return 0
 
 
-def add_chai_env_parser(subparsers) -> None:
+def add_chai_install_parser(subparsers) -> None:
     parser = subparsers.add_parser(
-        "chai-env", help="Create the Chai-1 conda env (one env per docking engine)")
-    commands = parser.add_subparsers(dest="chai_env_command", required=True)
+        "chai", help="Create the Chai-1 conda env (one env per docking engine)")
+    commands = parser.add_subparsers(dest="chai_env_command", required=False, metavar="[ACTION]")
 
-    install = commands.add_parser("install", help="Create the env and install chai_lab")
+    install = parser   # `chemflow install chai` IS the install action
     install.add_argument("--env", default=_DEFAULT_ENV,
                          help=f"conda env name (default {_DEFAULT_ENV})")
     install.add_argument("--channel", default="conda-forge")

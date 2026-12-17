@@ -114,3 +114,29 @@ def test_a_forced_fit_is_flagged_as_a_near_miss_not_a_clean_one():
     assert fit_status(forced) == STATUS_NEAR_MISS
     genuine = FitResult(True, n_embedded=3, pose_rmsd=0.4, molblock="...")
     assert fit_status(genuine) != STATUS_NEAR_MISS
+
+
+# ----------------------------------------------------------------- convergence
+
+def test_the_pinned_minimisation_gets_a_bigger_budget_than_an_mc_step():
+    # A conformer whose warheads were just snapped onto their poses starts far
+    # from any minimum. Stopping early leaves a half-relaxed geometry, and the
+    # strain computed from it is artefact, not chemistry — four-figure values on
+    # a structure with normal bond lengths and no atom overlaps.
+    from chemflow.generative.reinvent.linker.fit3d import (
+        MIN_ITS_FULL, MIN_ITS_QUICK, MIN_ROUNDS_FULL,
+    )
+
+    assert MIN_ITS_FULL > MIN_ITS_QUICK
+    assert MIN_ROUNDS_FULL > 1, "one pass is not a convergence guarantee"
+
+
+def test_strain_compares_two_equally_converged_energies():
+    # Strain is a difference, so the free reference must be minimised to the same
+    # standard as the pinned pose or the subtraction is meaningless.
+    import inspect
+
+    from chemflow.generative.reinvent.linker import fit3d
+
+    source = inspect.getsource(fit3d._optimize_confs)
+    assert "MIN_ITS_FULL" in source and "MIN_ROUNDS_FULL" in source

@@ -347,6 +347,6 @@ def add_parser(commands) -> None:
     gn.add_argument("--gnina-cpu", type=int, default=None, help="CPU threads for the search")
     gn.add_argument("--gnina-no-gpu", action="store_true", help="Force CPU")
     gn.add_argument("--gnina-binary", default=None,
-                    help="Path to the gnina wrapper (auto-detected from `chemflow gnina-env install`)")
+                    help="Path to the gnina wrapper (auto-detected from `chemflow install gnina`)")
     gn.add_argument("--gnina-extra-args", default=None, help="Extra GNINA flags appended verbatim")
     p.set_defaults(func=lambda a: run(a))

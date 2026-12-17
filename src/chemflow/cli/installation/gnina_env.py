@@ -1,18 +1,18 @@
-"""``chemflow gnina-env`` — install GNINA (CNN docking) in its OWN conda env.
+"""``chemflow install gnina`` — install GNINA (CNN docking) in its OWN conda env.
 
 GNINA is a fork of smina / AutoDock Vina that adds convolutional-neural-network scoring.
 Upstream does **not** publish a conda or PyPI package: the recommended install is a single
 PRE-BUILT STATIC BINARY (~2 GB, the CNN weights are baked in). So this command does two
 things, in this order::
 
-    chemflow gnina-env install                     # 1) conda env  2) download the binary
-    chemflow gnina-env install --dir /data/gnina   # keep the 2 GB binary off the HOME quota
-    chemflow gnina-env install --version 1.3       # a different release
-    chemflow gnina-env install --url <direct url>  # a binary you host yourself / air-gapped
-    chemflow gnina-env install --binary ./gnina    # use a binary you already downloaded
-    chemflow gnina-env install --dry-run           # print the steps only
-    chemflow gnina-env status                      # binary, version, cuDNN, GPU
-    chemflow gnina-env gpu-test [--dock]           # GPU visible? (+ a tiny real docking)
+    chemflow install gnina                     # 1) conda env  2) download the binary
+    chemflow install gnina --dir /data/gnina   # keep the 2 GB binary off the HOME quota
+    chemflow install gnina --version 1.3       # a different release
+    chemflow install gnina --url <direct url>  # a binary you host yourself / air-gapped
+    chemflow install gnina --binary ./gnina    # use a binary you already downloaded
+    chemflow install gnina --dry-run           # print the steps only
+    chemflow install gnina status                      # binary, version, cuDNN, GPU
+    chemflow install gnina gpu-test [--dock]           # GPU visible? (+ a tiny real docking)
 
 Why an env at all, when the binary is static? Two reasons:
 
@@ -72,7 +72,7 @@ def _repo_root() -> Path:
     for parent in here.parents:
         if (parent / "env" / "environment-gnina.yaml").is_file():
             return parent
-    return here.parents[3]
+    return here.parents[4]
 
 
 def _conda_tool(prefer_mamba: bool = True) -> str | None:
@@ -182,7 +182,7 @@ def _make_executable(path: Path) -> None:
 
 WRAPPER = """\
 #!/bin/sh
-# Written by `chemflow gnina-env install` — do not edit.
+# Written by `chemflow install gnina` — do not edit.
 #
 # The GNINA "static" binary still dynamically links the CUDA runtime (libcudart.so.12)
 # and cuDNN (libcudnn.so.9). Many clusters ship neither at those versions, so we prepend
@@ -220,7 +220,7 @@ def missing_library(text: str) -> str | None:
 def write_location(install_dir: Path, binary: Path, python: str | None,
                    edition: str = "binary") -> Path:
     _CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    text = ("# written by `chemflow gnina-env install`\n"
+    text = ("# written by `chemflow install gnina`\n"
             f'dir: "{install_dir}"\n'
             f'binary: "{binary}"\n'
             f'edition: "{edition}"\n')
@@ -248,7 +248,7 @@ def read_location() -> dict:
 
 CONTAINER_WRAPPER = """\
 #!/bin/sh
-# Written by `chemflow gnina-env install --edition container` — do not edit.
+# Written by `chemflow install gnina --edition container` — do not edit.
 #
 # GNINA runs inside a container here because the upstream release binary is built on
 # Ubuntu 22.04 (glibc 2.35) and glibc is FORWARD-compatible only: on a RHEL/Rocky host
@@ -393,7 +393,7 @@ def _install_container(args) -> int:
                     print(f"\nerror: ran out of space while caching layers.\n"
                           f"  The cache was {pull_env['APPTAINER_CACHEDIR']} — point it "
                           "somewhere bigger with --cache-dir, e.g.\n"
-                          f"    chemflow gnina-env install --edition container "
+                          f"    chemflow install gnina --edition container "
                           f"--dir {install_dir} --cache-dir /lscratch/$SLURM_JOB_ID\n"
                           "  Also clear any half-written cache in HOME:\n"
                           "    rm -rf ~/.apptainer/cache ~/.singularity/cache",
@@ -556,8 +556,8 @@ def _install_binary(args) -> int:
         print(f"\nNote: the ~2 GB binary is under your HOME ({install_dir}). "
               "Use --dir <big disk>/gnina to keep it off that quota.")
     print("\nGNINA is ready. Check it with:\n"
-          "    chemflow gnina-env status\n"
-          "    chemflow gnina-env gpu-test --dock\n"
+          "    chemflow install gnina status\n"
+          "    chemflow install gnina gpu-test --dock\n"
           "Then pick engine 'GNINA' on the AI docking & screening page, or run\n"
           "    chemflow alchemfold dock generate --engine gnina -o docking.yaml")
     return 0
@@ -604,7 +604,7 @@ def _status(args) -> int:
     edition = read_location().get("edition", "binary")
     print(f"  edition   {edition}")
     if not binary:
-        print("  binary    NOT found — run `chemflow gnina-env install`")
+        print("  binary    NOT found — run `chemflow install gnina`")
         return 1
     size = binary.stat().st_size if binary.is_file() else 0
     real = binary.with_name("gnina.bin")
@@ -627,14 +627,14 @@ def _status(args) -> int:
               "before it starts;\n"
               "     LD_LIBRARY_PATH and conda packages CANNOT fix this. Use the "
               "container instead:\n"
-              f"       chemflow gnina-env install --edition container --dir "
+              f"       chemflow install gnina --edition container --dir "
               f"{Path(binary).parent}\n"
               "     (the image brings its own glibc, CUDA and cuDNN; the host only "
               "provides the GPU driver)")
     elif lib:
         print(f"  -> the binary cannot start: {lib} is missing.\n"
               f"     That library belongs in the '{args.env}' env, and the wrapper puts "
-              "that env's lib/ on LD_LIBRARY_PATH. Re-run `chemflow gnina-env install` "
+              "that env's lib/ on LD_LIBRARY_PATH. Re-run `chemflow install gnina` "
               "to update the env (the ~2 GB binary is NOT re-downloaded), or install it "
               f"directly:\n"
               f"       mamba install -n {args.env} -c conda-forge "
@@ -645,7 +645,7 @@ def _status(args) -> int:
                  else ("'cudnn>=9,<10'" if "cudnn" in lib else f"<package providing {lib}>"))
               + "\n")
     elif "FAILED" in version:
-        print("  -> the binary did not run. Re-run `chemflow gnina-env install`, or "
+        print("  -> the binary did not run. Re-run `chemflow install gnina`, or "
               "check the path.")
 
     # The conda env only backs the "binary" edition (it supplies CUDA/cuDNN). A container
@@ -684,7 +684,7 @@ def _status(args) -> int:
 def _gpu_test(args) -> int:
     binary = locate_binary(args)
     if not binary:
-        print("error: GNINA not installed — run `chemflow gnina-env install` first.",
+        print("error: GNINA not installed — run `chemflow install gnina` first.",
               file=sys.stderr)
         return 1
     results: list[tuple[str, bool]] = []
@@ -763,14 +763,13 @@ def _tiny_example(workdir: Path) -> tuple[Path, Path]:
     return receptor, ligand
 
 
-def add_gnina_env_parser(subparsers) -> None:
+def add_gnina_install_parser(subparsers) -> None:
     parser = subparsers.add_parser(
-        "gnina-env",
+        "gnina",
         help="Install GNINA (CNN docking) — conda env with cuDNN 9 + the static binary")
-    commands = parser.add_subparsers(dest="gnina_env_command", required=True)
+    commands = parser.add_subparsers(dest="gnina_env_command", required=False, metavar="[ACTION]")
 
-    install = commands.add_parser(
-        "install", help="Create the env (cuDNN 9, RDKit, Open Babel) and download the binary")
+    install = parser   # `chemflow install gnina` IS the install action
     install.add_argument("--edition", choices=["binary", "container"], default="binary",
                          help="binary: conda env + the upstream release binary (needs a "
                               "host glibc at least as new as the build's, i.e. Ubuntu "

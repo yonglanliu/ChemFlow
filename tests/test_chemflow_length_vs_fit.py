@@ -92,3 +92,53 @@ def test_total_failure_across_lengths_makes_no_length_claim():
     # Nothing closed anywhere, so there is no threshold to report.
     text = _lines([_cand(8, "no pose"), _cand(20, "no pose")])
     assert "LENGTH problem" not in text and "bonds upward" not in text
+
+
+# ----------------------------------------------------------------- pose yield
+
+def _yc(kept, tried):
+    c = LinkerCandidate(index=1, protac_smiles="C", linker_smiles="*C*", warheads="")
+    c.scores["fit_n_conformers"] = kept
+    c.scores["fit_attempts"] = tried
+    return c
+
+
+def _yield_lines(cands):
+    from chemflow.generative.reinvent.linker.designer import report_pose_yield
+
+    out: list[str] = []
+    report_pose_yield(cands, out.append)
+    return "\n".join(out)
+
+
+def test_the_yield_reports_kept_over_attempts_actually_made():
+    # 30 + 10 kept from 200 + 200 tried.
+    text = _yield_lines([_yc(30, 200), _yc(10, 200)])
+    assert "40 kept from 400 attempts" in text
+    assert "10%" in text
+
+
+def test_the_denominator_is_what_was_tried_not_what_was_asked_for():
+    # Abandoned after 10 of a 200 budget: the yield is 1/10, not 1/200.
+    text = _yield_lines([_yc(1, 10)])
+    assert "1 kept from 10 attempts" in text
+    assert "10%" in text
+
+
+def test_molecules_that_produced_nothing_are_called_out():
+    text = _yield_lines([_yc(0, 10), _yc(50, 200)])
+    assert "1 molecule(s) produced no pose at all" in text
+    assert "raising the budget will not help" in text
+
+
+def test_no_dry_molecules_means_no_warning():
+    assert "produced no pose at all" not in _yield_lines([_yc(5, 10), _yc(50, 200)])
+
+
+def test_nothing_is_reported_without_attempt_counts():
+    # etkdg and presampled do not count attempts; inventing a denominator there
+    # would turn a missing measurement into a fabricated rate.
+    c = LinkerCandidate(index=1, protac_smiles="C", linker_smiles="*C*", warheads="")
+    c.scores["fit_n_conformers"] = 7
+    assert _yield_lines([c]) == ""
+    assert _yield_lines([_yc(3, 0)]) == ""

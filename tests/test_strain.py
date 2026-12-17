@@ -99,7 +99,7 @@ def test_a_missing_installation_is_a_clear_refusal(tmp_path, poses, monkeypatch)
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "empty"))
     with pytest.raises(S.StrainUnavailable) as err:
         S.compute_strain(poses, backend="teu")
-    assert "strain-env install" in str(err.value)
+    assert "install strain" in str(err.value)
 
 
 def test_pass_and_fail_come_from_which_file_the_pose_landed_in(tmp_path, fake_tools,
@@ -129,31 +129,36 @@ def test_the_cutoff_is_the_published_one_by_default():
     assert (S.DEFAULT_TOTAL, S.DEFAULT_MAX_SINGLE) == (6.0, 1.8)
 
 
-def test_the_cli_reports_and_writes_the_survivors(tmp_path, fake_tools, poses, capsys):
+def test_the_cli_annotates_every_pose_and_filters_nothing(tmp_path, fake_tools,
+                                                          poses, capsys):
+    """`chemflow strain` measures; `chemflow com_sel` decides.
+
+    So the output holds EVERY input record — strained or not, evaluated or
+    not — with the measurements attached and no verdict column.
+    """
     import argparse
 
     from chemflow.cli.strain import _strain
 
-    out = tmp_path / "kept.sdf"
+    out = tmp_path / "strain.sdf"
     args = argparse.Namespace(poses=str(poses), backend="teu", total=6.0,
-                              max_single=1.8, max_local=5.0, max_global=10.0,
-                              confs=0, dielectric="distance", epsilon=4.0,
-                              rule="either", jobs=1,
+                              max_single=1.8, confs=0, dielectric="distance",
+                              epsilon=4.0, jobs=1,
                               alerts_mode="TotalOrMaxSingleEnergy",
-                              out=str(out), out_rejected=str(tmp_path / "bad.sdf"),
-                              report=str(tmp_path / "r.csv"),
+                              out=str(out), report=str(tmp_path / "r.csv"),
                               workdir=str(tmp_path / "w"),
                               mayachemtools=str(fake_tools))
     assert _strain(args) == 0
     printed = capsys.readouterr().out
-    assert "2 of 4 poses pass" in printed
-    kept = out.read_text()
-    assert "Z1" in kept and "Z3" in kept
-    assert "Z2" not in kept and "Z4" not in kept
-    # the numbers travel with the structures
-    assert "<strain_total>" in kept and "<strain_pass>" in kept
-    rejected = (tmp_path / "bad.sdf").read_text()
-    assert "Z2" in rejected and "Z4" in rejected and "Z1" not in rejected
+    assert "strain measured on 4 pose(s)" in printed
+    assert "com_sel" in printed              # it points at where the cutoff lives
+    text = out.read_text()
+    for name in ("Z1", "Z2", "Z3", "Z4"):
+        assert name in text                  # nothing was dropped
+    assert text.count("$$$$") == 4
+    # the numbers travel with the structures, the verdict does not
+    assert "<strain_total>" in text
+    assert "<strain_pass>" not in text and "<strain_limit>" not in text
 
 
 def test_strained_compounds_lose_their_scores_but_stay_docked(tmp_path, fake_tools,

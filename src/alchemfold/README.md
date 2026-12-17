@@ -45,7 +45,7 @@ alchemfold dock run docking.yaml            # --dry-run prints the engine comman
 |---|---|---|
 | `boltz` (Boltz-2) | `boltz` | MIT, local; supports binding-affinity prediction + pocket constraints |
 | `chai` (Chai-1) | `chai-lab` | open weights, local; pocket via a restraints file (best-effort) |
-| `diffdock` (DiffDock-L) | **own conda env** + GitHub repo (`chemflow diffdock-env install`) | fast diffusion **docking into a receptor PDB**; blind — no pocket/affinity; gives pose *confidence* only |
+| `diffdock` (DiffDock-L) | **own conda env** + GitHub repo (`chemflow install diffdock`) | fast diffusion **docking into a receptor PDB**; blind — no pocket/affinity; gives pose *confidence* only |
 
 **Boltz-2 GPU kernels.** Boltz's triangle kernels (cuEquivariance) speed up — and
 shrink the memory of — the triangle attention/multiplicative update that dominates
@@ -53,9 +53,9 @@ large complexes. They need a recent PyTorch, which Chai-1's `torch<2.7` pin forb
 which is why each engine has its own env:
 
 ```bash
-chemflow boltz-env install --cuda 12.6      # or the Environments page in the desktop app
-chemflow chai-env install                   # Chai-1, separate env
-chemflow diffdock-env install               # DiffDock-L, separate env + repo
+chemflow install boltz --cuda 12.6      # or the Environments page in the desktop app
+chemflow install chai                   # Chai-1, separate env
+chemflow install diffdock               # DiffDock-L, separate env + repo
 
 python -m alchemfold dock generate --engine boltz --kernels ...
 ```
@@ -71,7 +71,7 @@ engine env; the shards call each engine by absolute path. The old shared
 
 **Job folder:** pass `--jobname NAME` to `dock generate` and EVERYTHING for the run — the config
 (`NAME/docking.yaml`), the engine inputs, `run_docking.slurm`, logs and `predictions/` — goes under
-`<workdir>/NAME/`. (`screen`, `gpu-test` and the `diffdock-env` tests follow the same rule.)
+`<workdir>/NAME/`. (`screen`, `gpu-test` and the `install diffdock` tests follow the same rule.)
 
 The **pocket** block steers the ligand into a known site (Boltz/Chai only; DiffDock
 is blind docking):
@@ -337,11 +337,11 @@ The env is defined in `env/environment-diffdock.yaml` (Python 3.11, torch 2.4 + 
 so it runs on A100 / L40 / H200):
 
 ```bash
-chemflow diffdock-env install                 # env 'diffdock' + git clone gcorso/DiffDock into <ChemFlow>/DiffDock (next to src/)
-chemflow diffdock-env install --cuda 11.8     # other CUDA wheels (11.8 | 12.1 | 12.4)
-chemflow diffdock-env install --profile repo  # fallback: build from DiffDock's own environment.yml
-chemflow diffdock-env warmup                  # ONCE, on a node WITH internet: DiffDock-L models + ESM2 weights + lookup tables
-chemflow diffdock-env status                  # env, repo, models, GPU visibility
+chemflow install diffdock                 # env 'diffdock' + git clone gcorso/DiffDock into <ChemFlow>/DiffDock (next to src/)
+chemflow install diffdock --cuda 11.8     # other CUDA wheels (11.8 | 12.1 | 12.4)
+chemflow install diffdock --profile repo  # fallback: build from DiffDock's own environment.yml
+chemflow install diffdock warmup                  # ONCE, on a node WITH internet: DiffDock-L models + ESM2 weights + lookup tables
+chemflow install diffdock status                  # env, repo, models, GPU visibility
 ```
 
 The desktop equivalent is the **DiffDock-L** card on the **Environments** page (folder, CUDA, Install /
@@ -413,8 +413,8 @@ A screen runs **one DiffDock call per shard**, so the model loads once per shard
 ### Test before a big screen (inside a GPU allocation)
 
 ```bash
-chemflow diffdock-env gpu-test            # (job folder ./diffdock_gpu_test/) GPU visible? torch build matches the GPU? torch_scatter / torch_cluster / e3nn run on it?
-chemflow diffdock-env gpu-test --dock     # + dock 4 small molecules into DiffDock's bundled 1a0q receptor, prints s/ligand
+chemflow install diffdock gpu-test            # (job folder ./diffdock_gpu_test/) GPU visible? torch build matches the GPU? torch_scatter / torch_cluster / e3nn run on it?
+chemflow install diffdock gpu-test --dock     # + dock 4 small molecules into DiffDock's bundled 1a0q receptor, prints s/ligand
 chemflow alchemfold gpu-test --diffdock   # tiny screen through AlchemFold: stage -> run -> rank (add --submit to test sbatch)
 ```
 

@@ -9,8 +9,8 @@ name: chai
 #
 # ONE-CLICK (same result; what the desktop Environments page runs):
 #
-#   chemflow chai-env install --cuda 12.6
-#   chemflow chai-env status          # prints the chai-lab path
+#   chemflow install chai --cuda 12.6
+#   chemflow install chai status          # prints the chai-lab path
 #
 # Or by hand:
 #

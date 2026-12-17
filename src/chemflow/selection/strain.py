@@ -432,8 +432,8 @@ def compute_strain_teu(sdf: str | Path, *, mayachemtools: str | None = None,
     script = script_path(base)
     if script is None:
         raise StrainUnavailable(
-            "MayaChemTools not found. Install it with `chemflow strain-env "
-            "install`, or set MAYACHEMTOOLS_DIR to an existing copy.")
+            "MayaChemTools not found. Install it with `chemflow install "
+            "strain`, or set MAYACHEMTOOLS_DIR to an existing copy.")
 
     sdf = Path(sdf).expanduser().resolve()
     tmp = Path(workdir).expanduser() if workdir else Path(tempfile.mkdtemp(prefix="strain_"))
@@ -490,6 +490,58 @@ def write_report(result: dict[str, dict], path: str | Path) -> Path:
                             + [("" if row.get(c) is None else row[c]) for c in columns]
                             + [row.get("strain_note", "")])
     return path
+
+
+def describe(result: dict[str, dict]) -> str:
+    """The DISTRIBUTION, for deciding where a cutoff belongs.
+
+    ``chemflow strain`` only measures; the decision is taken later, in
+    compound selection. What the measurement step owes you is therefore not a
+    verdict but a sense of scale — and the per-rotatable-bond breakdown,
+    because a flat cutoff on docking output behaves as a flexibility filter:
+    strain grows with the number of rotatable bonds, so one number rejects
+    floppy molecules rather than strained ones.
+    """
+    def column(name):
+        values = sorted(r[name] for r in result.values()
+                        if r.get(name) is not None)
+        return values
+
+    lines = [f"strain measured on {len(result):,} pose(s)"]
+    unknown = [ident for ident, row in result.items()
+               if all(row.get(c) is None for c in (LOCAL_COL, GLOBAL_COL,
+                                                   TOTAL_COL, MAX_COL))]
+    for name, unit in ((LOCAL_COL, "kcal/mol"), (GLOBAL_COL, "kcal/mol"),
+                       (TOTAL_COL, "TEU"), (MAX_COL, "TEU")):
+        values = column(name)
+        if not values:
+            continue
+
+        def q(fraction):
+            return values[min(len(values) - 1, int(fraction * len(values)))]
+
+        lines.append(f"  {name:<20} min {values[0]:>6.2f}  q25 {q(0.25):>6.2f}  "
+                     f"median {q(0.5):>6.2f}  q75 {q(0.75):>6.2f}  "
+                     f"q90 {q(0.9):>6.2f}  max {values[-1]:>6.2f}  {unit}")
+    by_rot: dict[int, list[float]] = {}
+    for row in result.values():
+        if row.get(LOCAL_COL) is None or row.get("rot_bonds") is None:
+            continue
+        by_rot.setdefault(min(8, int(row["rot_bonds"])), []).append(row[LOCAL_COL])
+    if len(by_rot) > 2:
+        parts = []
+        for rot in sorted(by_rot):
+            values = sorted(by_rot[rot])
+            label = f"{rot}+" if rot == 8 else str(rot)
+            parts.append(f"{label}:{values[len(values) // 2]:.1f}")
+        lines.append("  median by rotatable bonds — " + "  ".join(parts))
+    if unknown:
+        lines.append(f"  {len(unknown):,} pose(s) could not be evaluated "
+                     "(strain_note says why)")
+    diel = next((r.get("dielectric") for r in result.values() if r.get("dielectric")), "")
+    if diel:
+        lines.append(f"  dielectric: {diel}")
+    return "\n".join(lines)
 
 
 def summarize(result: dict[str, dict], **cutoffs) -> str:

@@ -81,7 +81,7 @@ class FeEnvSetupPage(QWidget):
         layout.addStretch()
 
     def _argv(self, dry: bool) -> list[str]:
-        argv = ["fe-env", "install", "--env", self.env_name.text().strip() or "alchemforge"]
+        argv = ["install", "alchemforge", "--env", self.env_name.text().strip() or "alchemforge"]
         if self.gpu.isChecked() and self.cuda.text().strip():
             argv += ["--cuda", self.cuda.text().strip()]
         if self.recreate.isChecked():
@@ -100,7 +100,7 @@ class FeEnvSetupPage(QWidget):
 
     def _status(self) -> None:
         if self._console is not None:
-            self._console.run(["fe-env", "status", "--env",
+            self._console.run(["install", "alchemforge", "status", "--env",
                                self.env_name.text().strip() or "alchemforge"])
 
 
@@ -158,7 +158,7 @@ class GmxEnvSetupPage(QWidget):
         layout.addStretch()
 
     def _argv(self, dry: bool) -> list[str]:
-        argv = ["gmx-env", "install", "--env", self.env_name.text().strip() or "alchemforge"]
+        argv = ["install", "alchemforge", "--env", self.env_name.text().strip() or "alchemforge"]
         if self.gpu.isChecked() and self.cuda.text().strip():
             argv += ["--cuda", self.cuda.text().strip()]
         if not self.with_pmx.isChecked():
@@ -179,7 +179,7 @@ class GmxEnvSetupPage(QWidget):
 
     def _status(self) -> None:
         if self._console is not None:
-            self._console.run(["gmx-env", "status", "--env", self.env_name.text().strip() or "alchemforge"])
+            self._console.run(["install", "alchemforge", "status", "--env", self.env_name.text().strip() or "alchemforge"])
 
 
 class CliWorkflowPage(QWidget):

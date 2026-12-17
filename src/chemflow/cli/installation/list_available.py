@@ -1,4 +1,4 @@
-"""``chemflow list-available`` — show the conda environments ChemFlow can build.
+"""``chemflow install list-available`` — show the conda environments ChemFlow can build.
 
 ChemFlow deliberately does not install everything into one environment: the
 docking engines pin mutually incompatible Torch versions, and the free-energy
@@ -7,8 +7,9 @@ The result is one environment per concern, each with its own installer
 subcommand — and no single place that told you what those were. This is that
 place.
 
-    chemflow list-available            # table, marking which already exist
-    chemflow list-available --json     # same data for scripts
+    chemflow install list-available            # table, marking which already exist
+    chemflow install list-available --json     # same data for scripts
+    chemflow install all                       # install every environment in the table
 
 The YAML column is the equivalent ``mamba env create -f env/<file>`` recipe;
 the installer subcommands and the YAMLs are kept in sync by design, so either
@@ -46,41 +47,53 @@ class Env:
         }
 
 
-# Keep this in step with _SUBCOMMANDS in chemflow/cli/main.py. Ordered the way
+# Keep this in step with INSTALLERS in chemflow/cli/installation/__init__.py. Ordered the way
 # someone setting a machine up would work through them, not alphabetically.
 ENVIRONMENTS: tuple[Env, ...] = (
     Env("chemflow", None, "environment.yaml",
         "Core cheminformatics + ML stack: RDKit, PyTorch, Chemprop, the desktop app",
         "No installer subcommand — this is the env chemflow itself runs in. "
         "Use env/environment-hpc.yaml on Linux/HPC."),
-    Env("alchemforge", "chemflow fe-env install", "environment-alchemforge.yaml",
+    Env("alchemforge", "chemflow install alchemforge", "environment-alchemforge.yaml",
         "Free energy: OpenFE, OpenMM, GROMACS, PMX, AmberTools",
-        "Alias: chemflow gmx-env install. Add --cuda 12.6 for GPU builds and "
+        "Aliases: chemflow install fe / gmx. Add --cuda 12.6 for GPU builds and "
         "--staged on low-memory login nodes. Use environment-alchemforge-hpc.yaml on HPC."),
-    Env("boltz", "chemflow boltz-env install", "environment-boltz.yaml",
+    Env("boltz", "chemflow install boltz", "environment-boltz.yaml",
         "Boltz-2 co-folding, with the CUDA kernels"),
-    Env("chai", "chemflow chai-env install", "environment-chai.yaml",
+    Env("chai", "chemflow install chai", "environment-chai.yaml",
         "Chai-1 co-folding"),
-    Env("diffdock", "chemflow diffdock-env install", "environment-diffdock.yaml",
+    Env("diffdock", "chemflow install diffdock", "environment-diffdock.yaml",
         "DiffDock-L diffusion docking; also clones the DiffDock repo"),
-    Env("gnina", "chemflow gnina-env install", "environment-gnina.yaml",
+    Env("gnina", "chemflow install gnina", "environment-gnina.yaml",
         "GNINA CNN docking (Vina/smina fork); binary + CUDA runtime, or a container",
         "Two editions. binary (default): this env supplies the CUDA 12 runtime and "
         "cuDNN 9 the release binary links dynamically. container "
         "(--edition container): pulls the GNINA image with apptainer/singularity and "
         "does NOT use this env — required on RHEL/Rocky HPC, where the Ubuntu-built "
         "binary fails with 'GLIBC_2.35 not found'. Use --dir to keep either off HOME."),
-    Env("rosetta", "chemflow rosetta-env install", "environment-rosetta.yaml",
+    Env("vina", "chemflow install vina", "environment-vina.yaml",
+        "AutoDock Vina — classic CPU docking, with Meeko for PDBQT preparation",
+        "No GPU and no weights: the cheap engine. `chemflow docking generate "
+        "--engine vina` writes the config; throughput comes from running many "
+        "ligands in parallel, not from a card."),
+    Env("autodock-gpu", "chemflow install autodock-gpu",
+        "environment-autodock-gpu.yaml",
+        "AutoDock-GPU — AutoDock 4 on a GPU, built from source, plus autogrid4",
+        "NOT a GPU build of Vina: AD4 scoring against precomputed grid maps. The "
+        "work-group size is compiled in, so the installer runs `make DEVICE=CUDA "
+        "NUMWI=64` and the binary is autodock_gpu_64wi; use --numwi/--device/"
+        "--targets to change that, and --dir to keep the clone off HOME."),
+    Env("rosetta", "chemflow install rosetta", "environment-rosetta.yaml",
         "Classic Rosetta C++ apps + PyRosetta (conda, no licence tarball)"),
-    Env("pymol", "chemflow pymol-env install", "environment-pymol.yaml",
+    Env("pymol", "chemflow install pymol", "environment-pymol.yaml",
         "PyMOL viewer driven by the desktop over XML-RPC (open-source build)",
         "Only needed for the open-source build. With a licensed Incentive PyMOL run "
-        "`chemflow pymol-env install --edition licensed --pymol <path>` — that installs "
+        "`chemflow install pymol --edition licensed --pymol <path>` — that installs "
         "nothing and leaves your licence and plugins alone."),
-    Env("reinvent", "chemflow reinvent-env install", "environment-reinvent.yaml",
+    Env("reinvent", "chemflow install reinvent", "environment-reinvent.yaml",
         "REINVENT4 generative models",
         "Built from the bundled REINVENT4/ source clone."),
-    Env("alchemfold", "chemflow alchemfold-env install", None,
+    Env("alchemfold", "chemflow install alchemfold", None,
         "DEPRECATED shared docking env",
         "Superseded by the per-engine boltz / chai / diffdock envs, which avoid "
         "their conflicting Torch pins. Kept only so old scripts keep running."),
@@ -173,8 +186,9 @@ def _list(args) -> int:
 
 
 def add_list_available_parser(subparsers) -> None:
+    """Register ``list-available`` under ``chemflow install``."""
     parser = subparsers.add_parser(
-        "list-available",
+        "list-available", aliases=["list_available"],
         help="List the conda environments ChemFlow can install, and which exist",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=__doc__)

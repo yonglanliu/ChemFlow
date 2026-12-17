@@ -1,7 +1,7 @@
 """Locate the DiffDock-L env + repo (own conda env, separate from alchemfold).
 
 Thin wrapper over :func:`chemflow.desktop.env_locate.find_env_python`, plus the location that
-``chemflow diffdock-env install`` recorded. Used by the desktop to show whether DiffDock is
+``chemflow install diffdock`` recorded. Used by the desktop to show whether DiffDock is
 installed; the actual run happens in the alchemfold engine, which resolves it the same way.
 """
 

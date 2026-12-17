@@ -33,6 +33,11 @@ PROPERTY_COLUMNS = [
 ]
 FIT_COLUMNS = [
     ("fit_status", "3D fit", "{}"),
+    ("fit_pose_rmsd", "Warhead RMSD (A)", "{:.2f}"),
+    # Poses kept and attempts made: the yield. The denominator is not --n-confs
+    # when the molecule was abandoned early, so it has to be carried explicitly.
+    ("fit_n_conformers", "Poses", "{:d}"),
+    ("fit_attempts", "Attempts", "{:d}"),
     ("fit_clashes", "Clashes", "{:d}"),
     ("fit_min_dist", "Min dist (A)", "{:.2f}"),
     ("fit_strain", "Strain (kcal/mol)", "{:.1f}"),

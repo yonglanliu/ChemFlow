@@ -13,28 +13,28 @@ name: diffdock
 #        # the DiffDock-L (v1.1) weights download automatically on the first inference
 #        # run (needs internet — do the first run on a login/data node, see below)
 #
-# or do both with ChemFlow:   chemflow diffdock-env install --dir <dir> [--cuda 12.1]
+# or do both with ChemFlow:   chemflow install diffdock --dir <dir> [--cuda 12.1]
 #
 # The torch/CUDA wheels below are the "modern" profile: torch 2.4 + CUDA 12.1, which runs on
 # Ampere (A100), Ada (L40) and Hopper (H200) GPUs. The PyG wheels MUST match the torch+CUDA
 # tag — if you change `cu121`, change BOTH the torch index URL and the --find-links URL
-# (https://data.pyg.org/whl/torch-2.4.0+cuXXX.html). `chemflow diffdock-env install --cuda
+# (https://data.pyg.org/whl/torch-2.4.0+cuXXX.html). `chemflow install diffdock --cuda
 # 11.8` does that substitution for you (cu118 / cu121 / cu124 have PyG wheels for torch 2.4).
 #
 # If this env fails to solve/run with your DiffDock checkout, use the repo's own pinned
-# env instead:  chemflow diffdock-env install --profile repo   (builds from
+# env instead:  chemflow install diffdock --profile repo   (builds from
 # <dir>/environment.yml; it pins an older torch that may not support H200/L40 GPUs).
 #
 # First run on a GPU node needs: (a) internet to download the DiffDock-L models and the
-# ESM2 weights (torch hub cache) — run `chemflow diffdock-env warmup` once on a node with
+# ESM2 weights (torch hub cache) — run `chemflow install diffdock warmup` once on a node with
 # internet; (b) a couple of minutes to precompute SO(2)/SO(3) lookup tables (cached).
 
 channels:
   - conda-forge
 
 dependencies:
-  # Python 3.11: ChemFlow itself needs >=3.11, so this lets `chemflow diffdock-env install` link
-  # chemflow into this env (pip install -e, like alchemfold-env). DiffDock's README pins 3.9;
+  # Python 3.11: ChemFlow itself needs >=3.11, so this lets `chemflow install diffdock` link
+  # chemflow into this env (pip install -e, like the old alchemfold env). DiffDock's README pins 3.9;
   # torch 2.4 / PyG wheels / e3nn support 3.11, but if DiffDock itself misbehaves on 3.11 try
   # `python=3.10` here (then chemflow cannot be linked — it needs >=3.11 — which is optional).
   - python=3.11

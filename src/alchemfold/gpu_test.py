@@ -8,7 +8,7 @@ Run it inside a GPU allocation (e.g. ``sinteractive --gres=gpu:2 --ntasks-per-no
     chemflow alchemfold gpu-test --boltz --affinity # also exercise affinity prediction
     chemflow alchemfold gpu-test --gpus 2 --boltz --submit   # test the real sbatch array
     chemflow alchemfold gpu-test --diffdock         # tiny DiffDock-L screen through AlchemFold
-                                                    #   (op-level DiffDock checks: chemflow diffdock-env gpu-test)
+                                                    #   (op-level DiffDock checks: chemflow install diffdock gpu-test)
 
 The Boltz example uses a 35-residue protein (villin headpiece) with no MSA server and
 4 small molecules, so it needs no internet and finishes in minutes (after the first
@@ -157,8 +157,8 @@ def _diffdock_example(args) -> bool:
 
     python, repo = locate(type("C", (), {})())
     if not python or not repo or not (Path(repo) / "inference.py").is_file():
-        print("[FAIL] DiffDock not found — install it (`chemflow diffdock-env install`) and run "
-              "`chemflow diffdock-env warmup` first.")
+        print("[FAIL] DiffDock not found — install it (`chemflow install diffdock`) and run "
+              "`chemflow install diffdock warmup` first.")
         return False
     receptor = Path(repo) / "data" / "1a0q" / "1a0q_protein_processed.pdb"
     if not receptor.is_file():

@@ -1073,7 +1073,7 @@ class LinkerDesignerPage(QWidget):
 
     def _install_reinvent_env(self) -> None:
         if self._console is not None:
-            self._console.run(["reinvent-env", "install"])
+            self._console.run(["install", "reinvent"])
             self.status.setText("Installing the REINVENT4 env in the Activity console… when it "
                                 "finishes, reopen this page so the executable is auto-detected.")
 

@@ -198,14 +198,14 @@ def prepare(config: LigandPreparationConfig) -> list[Path]:
         raise ValueError(
             f"Open Babel command is unavailable: {config.obabel_command}. "
             "Run this in the GROMACS env (e.g. `conda run -n gmxfe chemflow rbfe assign-charge …`), "
-            "install it (`chemflow gmx-env install`), or set obabel in chemflow_tools.yaml / "
+            "install it (`chemflow install alchemforge`), or set obabel in chemflow_tools.yaml / "
             "$CHEMFLOW_OBABEL_COMMAND.")
     acpype = _resolve_executable(config.acpype_command)
     if acpype is None:
         raise ValueError(
             f"ACPYPE command is unavailable: {config.acpype_command}. "
             "Run this in the GROMACS env (`conda run -n gmxfe …`), install it "
-            "(`chemflow gmx-env install`), or set acpype in chemflow_tools.yaml / "
+            "(`chemflow install alchemforge`), or set acpype in chemflow_tools.yaml / "
             "$CHEMFLOW_ACPYPE_COMMAND.")
     config = replace(config, obabel_command=obabel, acpype_command=acpype)
     run_env = _toolchain_env(obabel, acpype)

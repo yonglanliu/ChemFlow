@@ -1,9 +1,25 @@
-"""``chemflow strain`` — torsion strain on docked poses, and its installer.
+"""``chemflow strain`` — measure torsion strain on docked poses.
 
-    chemflow strain poses.sdf                 # MMFF strain in kcal/mol (RDKit only)
-    chemflow strain poses.sdf --confs 20      # ... also against the global minimum
-    chemflow strain poses.sdf --backend teu   # the published TEU filter instead
-    chemflow strain poses.sdf --out kept.sdf  # write only what passes
+    chemflow strain poses.sdf                      # -> strain.sdf, annotated
+    chemflow strain poses.sdf --out pde4b.sdf      # ... somewhere else
+    chemflow strain poses.sdf --confs 20 --jobs 8  # also vs the global minimum
+    chemflow strain poses.sdf --backend teu        # the published TEU filter
+
+This command MEASURES; it does not filter. Every input record is copied to the
+output with everything it already carried — coordinates, charges, docking
+scores, properties — plus the strain fields, so the numbers travel with the
+structures. Nothing is split into passing and rejected files and there is no
+threshold to set here.
+
+That is deliberate. A flat strain cutoff on docking output behaves as a
+flexibility filter — strain grows with rotatable bonds, so one number rejects
+floppy molecules rather than strained ones — and the right cutoff depends on
+the pool you are about to choose from. So the decision belongs with the rest
+of the selection, in ``chemflow com_sel`` (``gates.max_strain`` in the YAML),
+where it is recorded next to the other gates and counted in the census.
+
+The run prints the distribution, including the median by rotatable-bond
+count, which is what you need to choose that cutoff.
 
 Default backend needs nothing beyond RDKit. The `teu` backend is MayaChemTools'
 implementation of Gu et al., JCIM 2021 — see chemflow/selection/strain.py for
@@ -75,7 +91,7 @@ def _install(args: argparse.Namespace) -> int:
 def _where(args: argparse.Namespace) -> int:
     base = strain_mod.find_mayachemtools(args.mayachemtools)
     if base is None:
-        print("MayaChemTools not found. `chemflow strain-env install` fetches it, "
+        print("MayaChemTools not found. `chemflow install strain` fetches it, "
               "or set MAYACHEMTOOLS_DIR.")
         return 1
     print(f"MayaChemTools: {base}")
@@ -98,106 +114,82 @@ def _strain(args: argparse.Namespace) -> int:
             mayachemtools=args.mayachemtools,
             total_cutoff=args.total, max_cutoff=args.max_single,
             mode=args.alerts_mode, workdir=args.workdir,
-            max_local=args.max_local, max_global=args.max_global,
             n_confs=args.confs, dielectric=args.dielectric, epsilon=args.epsilon,
-            rule=args.rule, jobs=args.jobs)
+            jobs=args.jobs)
     except strain_mod.StrainUnavailable as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
-    print(strain_mod.summarize(result, total_cutoff=args.total,
-                               max_cutoff=args.max_single,
-                               max_local=args.max_local,
-                               max_global=args.max_global))
-    report = strain_mod.write_report(result, args.report or
-                                     src.with_suffix(".strain.csv"))
-    print(f"  report -> {report}")
-
-    if args.out or args.out_rejected:
-        written = _write_split(src, result, args.out, args.out_rejected)
-        if args.out:
-            print(f"  {written[0]:,} passing pose(s) -> {args.out}")
-        if args.out_rejected:
-            print(f"  {written[1]:,} rejected pose(s) -> {args.out_rejected}")
+    print(strain_mod.describe(result))
+    out = Path(args.out).expanduser()
+    written, missing = _annotate(src, result, out)
+    print(f"  {written:,} pose(s) -> {out}")
+    if missing:
+        print(f"  {missing:,} record(s) had no measurement and were written "
+              "unchanged")
+    if args.report:
+        print(f"  report -> {strain_mod.write_report(result, args.report)}")
+    print("\nNothing was filtered. Set the cutoff where the selection happens:\n"
+          "  chemflow com_sel hit --poses "
+          f"{out} ...   (gates.max_strain in the YAML)")
     return 0
 
 
-# the fields the filter adds to every record it writes out
-_SD_FIELDS = ("strain_pass", strain_mod.LOCAL_COL, strain_mod.GLOBAL_COL,
+# the measurement fields added to every record. No verdict, no threshold —
+# `chemflow strain` measures, and `chemflow com_sel` decides.
+_SD_FIELDS = (strain_mod.LOCAL_COL, strain_mod.GLOBAL_COL,
               strain_mod.TOTAL_COL, strain_mod.MAX_COL, "rot_bonds",
-              "strain_limit", "strain_limit_global", "strain_fails", "dielectric")
+              "dielectric", "strain_note")
 
 
-def _write_split(src: Path, result: dict, keep_path: str | None,
-                 drop_path: str | None) -> tuple[int, int]:
-    """Split the input SDF by verdict, annotating every record it writes.
+def _annotate(src: Path, result: dict, out: Path) -> tuple[int, int]:
+    """Copy EVERY record of the input, adding the strain fields.
 
-    The numbers travel WITH the structures: open the output in Maestro or
-    PyMOL and the strain is a property you can sort on, rather than something
-    living in a CSV you have to join back by hand.
+    The input is copied line for line, so the coordinates, the charges and
+    every field the docking program wrote survive untouched; the strain
+    values travel with the structures instead of living in a CSV you have to
+    join back by hand. A pose that could not be evaluated is still written —
+    with its `strain_note` — because dropping it here would hide it.
     """
-    handles = {}
-    if keep_path:
-        handles[True] = open(Path(keep_path).expanduser(), "w", encoding="utf-8")
-    if drop_path:
-        handles[False] = open(Path(drop_path).expanduser(), "w", encoding="utf-8")
-    counts = {True: 0, False: 0}
-    try:
-        with open(src, encoding="utf-8", errors="replace") as fh:
-            block, title = [], None
-            for line in fh:
-                if title is None and line.strip():
-                    title = line.strip()
-                block.append(line)
-                if not line.startswith("$$$$"):
+    out.parent.mkdir(parents=True, exist_ok=True)
+    written = missing = 0
+    with open(src, encoding="utf-8", errors="replace") as fh, \
+            open(out, "w", encoding="utf-8") as target:
+        block, title = [], None
+        for line in fh:
+            if title is None and line.strip():
+                title = line.strip()
+            block.append(line)
+            if not line.startswith("$$$$"):
+                continue
+            row = result.get(title, {})
+            if not row:
+                missing += 1
+            target.writelines(block[:-1])
+            for field in _SD_FIELDS:
+                value = row.get(field)
+                if value in (None, ""):
                     continue
-                row = result.get(title, {})
-                verdict = row.get("pass")
-                # a pose we could not evaluate is NOT silently a pass: it goes
-                # to the rejected file with its note, for you to look at
-                target = handles.get(bool(verdict) if verdict is not None else False)
-                if target is not None:
-                    target.writelines(block[:-1])
-                    for field in _SD_FIELDS:
-                        value = row.get(field)
-                        if field == "strain_pass":
-                            value = "" if verdict is None else int(bool(verdict))
-                        if value in (None, ""):
-                            continue
-                        target.write(f">  <{field}>\n{value}\n\n")
-                    if row.get("strain_note"):
-                        target.write(f">  <strain_note>\n{row['strain_note']}\n\n")
-                    target.write("$$$$\n")
-                counts[bool(verdict) if verdict is not None else False] += 1
-                block, title = [], None
-    finally:
-        for handle in handles.values():
-            handle.close()
-    return counts[True], counts[False]
+                target.write(f">  <{field}>\n{value}\n\n")
+            target.write("$$$$\n")
+            written += 1
+            block, title = [], None
+    return written, missing
 
 
 def add_strain_parser(subparsers) -> None:
     p = subparsers.add_parser(
         "strain",
-        help="Torsion strain of docked poses (Gu et al. 2021 TEU thresholds)")
+        help="Measure torsion strain on docked poses and write an annotated SDF")
     p.add_argument("poses", help="SDF of DOCKED poses (not 2D structures)")
+    p.add_argument("--out", default="strain.sdf",
+                   help="annotated SDF: every input record, every field it "
+                        "already had, plus the strain measurements "
+                        "(default strain.sdf)")
     p.add_argument("--backend", default="mmff", choices=["mmff", "teu", "auto"],
                    help="mmff: force-field strain in kcal/mol, RDKit only (default). "
                         "teu: the published torsion filter, needs MayaChemTools. "
                         "auto: teu when it is installed, else mmff")
-    p.add_argument("--max-local", default=str(strain_mod.DEFAULT_MAX_LOCAL),
-                   dest="max_local",
-                   help="mmff: a number of kcal/mol, 'scaled' for "
-                        f"min({strain_mod.SCALED_BASE} + {strain_mod.SCALED_SLOPE} x "
-                        f"rotatable bonds, {strain_mod.SCALED_CAP}), or 'pNN' for a "
-                        f"percentile of this run (default "
-                        f"{strain_mod.DEFAULT_MAX_LOCAL}). A FLAT cutoff on docking "
-                        "output behaves as a flexibility filter — 'scaled' is usually "
-                        "what you want")
-    p.add_argument("--max-global", default=str(strain_mod.DEFAULT_MAX_GLOBAL),
-                   dest="max_global",
-                   help=f"mmff: same forms, against the GLOBAL minimum, only checked "
-                        f"with --confs (default {strain_mod.DEFAULT_MAX_GLOBAL})")
     p.add_argument("--dielectric", default="distance", choices=["distance", "vacuum"],
                    help="mmff electrostatics. distance (default, eps from --epsilon) "
                         "stops the free minimisation collapsing polar molecules onto "
@@ -205,51 +197,30 @@ def add_strain_parser(subparsers) -> None:
                         "compounds; vacuum reproduces the older numbers")
     p.add_argument("--epsilon", type=float, default=4.0,
                    help="dielectric constant for --dielectric distance (default 4)")
-    p.add_argument("--rule", default="either", choices=["either", "both"],
-                   help="with --confs, how the two verdicts combine: either "
-                        "(default, reject if local OR global is too high — they "
-                        "catch different failures) or both (reject only when they "
-                        "agree, the conservative choice)")
+    p.add_argument("--confs", type=int, default=0,
+                   help="mmff: embed this many conformers to approximate the global "
+                        "minimum, adding strain_global_kcal (0 = local strain only, "
+                        "much faster)")
     p.add_argument("--jobs", type=int, default=1,
                    help="processes for the mmff backend. The conformer search is "
                         "~1 s per molecule, so a big pool wants all the cores you "
                         "have")
-    p.add_argument("--confs", type=int, default=0,
-                   help="mmff: embed this many conformers to approximate the global "
-                        "minimum (0 = local strain only, much faster)")
-    p.add_argument("--total", type=float, default=strain_mod.DEFAULT_TOTAL,
-                   help=f"total strain cutoff in TEU (default {strain_mod.DEFAULT_TOTAL}; "
-                        "the DOCK wiki example uses 6.5)")
-    p.add_argument("--max-single", type=float, default=strain_mod.DEFAULT_MAX_SINGLE,
-                   dest="max_single",
-                   help=f"worst single torsion, TEU (default {strain_mod.DEFAULT_MAX_SINGLE})")
-    p.add_argument("--alerts-mode", default="TotalOrMaxSingleEnergy",
-                   choices=["TotalEnergy", "MaxSingleEnergy", "TotalOrMaxSingleEnergy"],
-                   dest="alerts_mode",
-                   help="which cutoff has to fail for a pose to be rejected")
-    p.add_argument("--out", help="SDF of the poses that PASS, with the strain "
-                                 "values attached as SD fields")
-    p.add_argument("--out-rejected", dest="out_rejected",
-                   help="SDF of the poses that fail (and any that could not be "
-                        "evaluated), so you can look at what was removed")
-    p.add_argument("--report", help="CSV of id, pass, strain_total, strain_max_torsion")
-    p.add_argument("--workdir", help="keep the intermediate files here")
-    p.add_argument("--mayachemtools", help="MayaChemTools directory (else "
-                                           "$MAYACHEMTOOLS_DIR, else the usual places)")
+    p.add_argument("--report", help="also write a CSV of the same numbers")
+    teu = p.add_argument_group(
+        "TEU backend (parameters of the MayaChemTools script itself; they shape "
+        "the torsion alerts it annotates, not a pass/fail decision here)")
+    teu.add_argument("--total", type=float, default=strain_mod.DEFAULT_TOTAL,
+                     help=f"total-strain parameter in TEU (default "
+                          f"{strain_mod.DEFAULT_TOTAL})")
+    teu.add_argument("--max-single", type=float, default=strain_mod.DEFAULT_MAX_SINGLE,
+                     dest="max_single",
+                     help=f"worst single torsion, TEU (default "
+                          f"{strain_mod.DEFAULT_MAX_SINGLE})")
+    teu.add_argument("--alerts-mode", default="TotalOrMaxSingleEnergy",
+                     choices=["TotalEnergy", "MaxSingleEnergy",
+                              "TotalOrMaxSingleEnergy"],
+                     dest="alerts_mode")
+    teu.add_argument("--workdir", help="keep the intermediate files here")
+    teu.add_argument("--mayachemtools", help="MayaChemTools directory (else "
+                                             "$MAYACHEMTOOLS_DIR, else the usual places)")
     p.set_defaults(func=_strain)
-
-
-def add_strain_env_parser(subparsers) -> None:
-    p = subparsers.add_parser(
-        "strain-env", help="Install MayaChemTools (the torsion-strain calculator)")
-    sub = p.add_subparsers(dest="strain_env_command", required=True)
-
-    ins = sub.add_parser("install", help="clone MayaChemTools")
-    ins.add_argument("--dir", help="where to put it (default ~/mayachemtools "
-                                   "or $MAYACHEMTOOLS_DIR)")
-    ins.add_argument("--force", action="store_true", help="re-clone over an existing copy")
-    ins.set_defaults(func=_install)
-
-    loc = sub.add_parser("where", help="show the installation ChemFlow will use")
-    loc.add_argument("--mayachemtools", help="check this directory instead")
-    loc.set_defaults(func=_where)

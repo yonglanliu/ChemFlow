@@ -160,7 +160,7 @@ solvable on a low-memory login node. To list what can be installed, which you
 already have, and the equivalent env-file recipe for each:
 
 ```bash
-chemflow list-available
+chemflow install list-available
 ```
 
 ### From the desktop (recommended)
@@ -180,10 +180,18 @@ chemflow-desktop
 - **AlchemForge — OpenFE + GROMACS** — binding free energy (OpenFE RBFE/ABFE/SepTop),
   OpenMM MD, and the GROMACS/PMX RBFE pipeline (RDKit, Open Babel, ACPYPE, AmberTools,
   GROMACS + PMX).
-- **AlchemFold — Boltz-2 + Chai-1** — co-folding / docking structure prediction
-  (pulls a Torch stack).
+- **Boltz-2 / Chai-1 / DiffDock-L / GNINA** — one env per docking engine
+  (their Torch pins conflict), plus **PyMOL** and **REINVENT4** cards.
+- **AutoDock Vina / AutoDock-GPU** — the two classic docking engines. Vina is the
+  cheap one (CPU, no weights, a few hundred megabytes); AutoDock-GPU is AutoDock 4
+  on a card and is built from source, so its card has the OpenCL and work-item
+  options.
 - **Rosetta — PROTAC docking** — classic Rosetta C++ apps and PyRosetta from the
   RosettaCommons conda channel (no license tarball).
+
+The **Install everything** card at the top runs `chemflow install all` (with optional
+GPU/CUDA and *Recreate existing*); *Preview commands* shows what it would do and
+*List available* shows which environments already exist.
 
 For each card: set **Env name** (defaults shown); on a laptop leave **GPU (CUDA)** off,
 and on an NVIDIA HPC/workstation tick **GPU (CUDA)** and set the **CUDA** version to
@@ -197,24 +205,51 @@ validate an existing env, and **Recreate** to rebuild it from scratch.
 The desktop buttons call these same commands — run them yourself if you prefer:
 
 ```bash
-chemflow fe-env install                 # AlchemForge (OpenFE + GROMACS/PMX)
-chemflow boltz-env install              # Boltz-2 co-folding / docking (+ GPU kernels)
-chemflow chai-env install               # Chai-1 co-folding / docking
-chemflow diffdock-env install           # DiffDock-L blind docking (+ its repo)
-chemflow gnina-env install              # GNINA CNN docking (+ its static binary)
-chemflow pymol-env install              # PyMOL viewer for docked poses
-chemflow rosetta-env install            # Rosetta + PyRosetta
+chemflow install list-available     # what exists, what is installed, how to install it
+chemflow install all                # every environment below, one after another
+
+chemflow install alchemforge        # AlchemForge (OpenFE + GROMACS/PMX); aliases: fe, gmx
+chemflow install boltz              # Boltz-2 co-folding / docking (+ GPU kernels)
+chemflow install chai               # Chai-1 co-folding / docking
+chemflow install diffdock           # DiffDock-L blind docking (+ its repo)
+chemflow install gnina              # GNINA CNN docking (+ its static binary)
+chemflow install vina               # AutoDock Vina (CPU) + Meeko preparation
+chemflow install autodock-gpu       # AutoDock 4 on a GPU, built from source (alias: adgpu)
+chemflow install pymol              # PyMOL viewer for docked poses
+chemflow install rosetta            # Rosetta + PyRosetta
+chemflow install reinvent           # REINVENT4 generative models
+chemflow install strain             # MayaChemTools (torsion strain; not a conda env)
 
 # add --cuda <ver> for a GPU build, e.g.:
-chemflow fe-env install --cuda 12.6 --staged
+chemflow install alchemforge --cuda 12.6 --staged
 ```
+
+Once an engine is installed, write its configuration with
+`chemflow docking generate --engine <name> -o <file>.yaml` — each engine has its
+own schema, and the file records which engine it is for, so nothing downstream
+has to be told which program produced it.
+
+**`chemflow install all`** runs each installer in turn with default options and prints
+a summary at the end (a failure does not stop the others; the exit code is non-zero if
+anything failed). It forwards `--cuda`, `--recreate`, `--tool` and `--dry-run` to the
+installers that accept them, and takes `--only a,b` / `--skip a,b` to choose a subset:
+
+```bash
+chemflow install all --dry-run                       # preview every command
+chemflow install all --cuda 12.6 --skip gnina        # GPU builds, minus GNINA
+chemflow install all --only boltz,chai --stop-on-error
+```
+
+Installer-specific extras hang off the same name, after the options:
+`chemflow install <name> status` (every installer), plus `warmup` / `gpu-test`
+(diffdock, gnina) and `launch` / `stop` / `show` (pymol).
 
 **One env per docking engine.** Boltz-2, Chai-1 and DiffDock-L each get their
 own environment because their PyTorch requirements conflict — Chai-1 pins
 torch<2.7, while Boltz-2's cuEquivariance kernels need a newer one. AlchemFold,
 which writes each engine's input and collects its results, runs from the
 `chemflow` env and resolves the engine executable from the engine's own env, so
-you never have to activate them. The older shared `chemflow alchemfold-env` is
+you never have to activate them. The older shared `chemflow install alchemfold` is
 **deprecated**; it still works for existing setups but should not be used for a
 new install.
 
@@ -222,9 +257,9 @@ new install.
 or PyPI package. There are two editions, and **on HPC you want the second**.
 
 ```bash
-chemflow gnina-env install                       # 1) release binary + this env
+chemflow install gnina                       # 1) release binary + this env
 module load apptainer                            # 2) container (RHEL/Rocky, HPC)
-chemflow gnina-env install --edition container
+chemflow install gnina --edition container
 ```
 
 The **binary** edition downloads the ~2 GB release into `<ChemFlow root>/gnina`
@@ -253,9 +288,40 @@ internet.
 
 Either way the rest of ChemFlow is unchanged, because everything downstream
 invokes the same wrapper (`<dir>/gnina`) rather than the binary or the image.
-Check with `chemflow gnina-env status`, which reports the edition and, if GNINA
+Check with `chemflow install gnina status`, which reports the edition and, if GNINA
 will not start, explains whether the cause is a missing library or a glibc
-mismatch. `chemflow gnina-env gpu-test --dock` runs a few-second real docking.
+mismatch. `chemflow install gnina gpu-test --dock` runs a few-second real docking.
+
+**The two classic engines: Vina and AutoDock-GPU.** They are different programs,
+not a CPU and a GPU build of one, and the distinction decides which you want.
+
+```bash
+chemflow install vina                          # AutoDock Vina 1.2 + Meeko (CPU)
+chemflow install autodock-gpu                  # AutoDock 4 on a GPU, built from source
+chemflow install autodock-gpu --numwi 128 --targets 86
+chemflow install autodock-gpu --device OCLGPU  # non-NVIDIA card
+```
+
+**Vina** is the cheap one: no GPU, no model weights, a few hundred megabytes. The
+env adds **Meeko**, which is what writes the PDBQT files Vina reads (it replaced
+the old AutoDockTools `prepare_ligand4.py` scripts), plus RDKit and Open Babel
+for 3D embedding and conversion. Upstream Vina 1.2 has no GPU build — the GPU
+forks (Vina-GPU, QuickVina-GPU, Uni-Dock) are separate projects and are not
+wired in. Throughput therefore comes from running many ligands in parallel, not
+from a card; `search.cpu` in the docking config is threads per ligand.
+
+**AutoDock-GPU** is the GPU implementation of **AutoDock 4**, so it uses the AD4
+scoring function and reads precomputed grid maps rather than taking a box at run
+time. Its env therefore carries **autogrid4** — without maps there is nothing to
+dock against — along with nvcc and the CUDA runtime, because the work-group size
+is compiled in: the installer clones `ccsb-scripps/AutoDock-GPU` into
+`<ChemFlow root>/AutoDock-GPU` (`--dir` to move it) and runs
+`make DEVICE=CUDA NUMWI=64`, giving `autodock_gpu_64wi`. Use `--numwi 128` on a
+modern card, `--targets 86` to build only your compute capability, and
+`--device OCLGPU` for OpenCL. AD4 and Vina energies are **not** interchangeable,
+so do not compare scores across the two.
+
+Check either with `chemflow install vina status` / `chemflow install autodock-gpu status`, which report the binary, the preparation tools and the visible GPUs.
 
 **Viewing poses: PyMOL, not an embedded canvas.** The docking page used to render
 poses in an in-app 3Dmol.js panel. That was replaced by a live PyMOL session, so
@@ -267,14 +333,14 @@ results list and compare them side by side without losing your orientation.
 Two editions are supported:
 
 ```bash
-chemflow pymol-env install                     # open-source PyMOL from conda-forge
-chemflow pymol-env install --edition licensed --pymol /path/to/pymol
+chemflow install pymol                     # open-source PyMOL from conda-forge
+chemflow install pymol --edition licensed --pymol /path/to/pymol
 ```
 
 The licensed route installs nothing — it just records where your Incentive PyMOL
 is, leaving your licence, plugins and settings alone. A configured path always
-wins over the conda build. `chemflow pymol-env status` shows which one is in use
-and whether a session is live; `chemflow pymol-env show pose.sdf -r rec.pdb`
+wins over the conda build. `chemflow install pymol status` shows which one is in use
+and whether a session is live; `chemflow install pymol show pose.sdf -r rec.pdb`
 pushes a pose from the command line.
 
 PyMOL needs a display: over SSH use `ssh -X` or a VNC desktop, otherwise the
@@ -282,7 +348,7 @@ launch fails with a Qt/GLX error. Note that removing the 3Dmol panel does **not*
 remove the Qt WebEngine dependency — the Ketcher sketcher and the OpenFE network
 graph still use it.
 
-After installing Boltz-2, `chemflow boltz-env status` prints the path to put in
+After installing Boltz-2, `chemflow install boltz status` prints the path to put in
 a docking config (or just leave it — the sibling env named `boltz` is found
 automatically):
 
@@ -292,7 +358,7 @@ no_kernels: false
 ```
 
 Add `--dry-run` to print the commands without running them, and use the `status`
-subcommand (e.g. `chemflow fe-env status`) to check whether an env is present. See
+subcommand (e.g. `chemflow install alchemforge status`) to check whether an env is present. See
 `src/alchemforge/README.md` and `tutorials/HPC_GUIDE.md` for details.
 
 ### Manual environment creation (advanced)
@@ -310,8 +376,16 @@ python -m pip install ./pmx --no-deps --no-build-isolation  # PMX
 ```
 
 `scripts/dev_install.sh` performs the linking steps for an existing `alchemforge` env.
-The AlchemFold and Rosetta specs are `env/environment-alchemfold.yaml` and
-`env/environment-rosetta.yaml` (with `-hpc` variants where provided).
+Every installer has a spec under `env/` named after it —
+`env/environment-vina.yaml`, `env/environment-autodock-gpu.yaml`,
+`env/environment-rosetta.yaml` and so on (with `-hpc` variants where provided),
+and the deprecated shared engine env is `env/environment-alchemfold.yaml`.
+
+Creating one by hand gets you the environment but not the extra steps the
+installer performs: AutoDock-GPU still has to be cloned and built
+(`make DEVICE=CUDA NUMWI=64`), GNINA still needs its binary or container, and
+DiffDock still needs its repository. `chemflow install <name> --dry-run` prints
+exactly those commands if you would rather run them yourself.
 
 ## Installing a CUDA environment from a CPU-only (login) node
 
@@ -324,7 +398,7 @@ The installer handles this for you — `--cuda` sets `CONDA_OVERRIDE_CUDA`, so t
 builds of OpenMM and GROMACS resolve and download on a GPU-less login node:
 
 ```bash
-chemflow fe-env install --cuda 12.6 --staged
+chemflow install alchemforge --cuda 12.6 --staged
 ```
 
 If you create the environment straight from the yaml instead, export the same

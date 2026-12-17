@@ -1,4 +1,4 @@
-"""``chemflow rosetta-env`` — create and link the Rosetta environment.
+"""``chemflow install rosetta`` — create and link the Rosetta environment.
 
 Installs BOTH the classic Rosetta C++ app suite (rosetta_scripts, docking_protocol,
 molfile_to_params …) and PyRosetta into one dedicated conda env (default name
@@ -6,10 +6,10 @@ molfile_to_params …) and PyRosetta into one dedicated conda env (default name
 tarball — and links the chemflow package into it so the PROTAC commands (ternary
 dock, KIC fix-structure, params) run through its interpreter:
 
-    chemflow rosetta-env status
-    chemflow rosetta-env install                  # classic Rosetta apps + PyRosetta (default)
-    chemflow rosetta-env install --no-apps        # PyRosetta only (pyrosetta-installer)
-    chemflow rosetta-env install --rosetta-version 2024.xx   # pin the conda rosetta build
+    chemflow install rosetta status
+    chemflow install rosetta                  # classic Rosetta apps + PyRosetta (default)
+    chemflow install rosetta --no-apps        # PyRosetta only (pyrosetta-installer)
+    chemflow install rosetta --rosetta-version 2024.xx   # pin the conda rosetta build
 
 After installing, the desktop auto-detects the env (or set $CHEMFLOW_ROSETTA_PYTHON).
 Rosetta/PyRosetta are free for academic / non-commercial use.
@@ -39,7 +39,7 @@ def _repo_root() -> Path:
     for parent in here.parents:
         if (parent / "pyproject.toml").is_file() or (parent / "setup.py").is_file():
             return parent
-    return here.parents[3]
+    return here.parents[4]
 
 
 def install_commands(env: str, repo: str, *, tool: str, method: str = "pip-installer",
@@ -51,7 +51,7 @@ def install_commands(env: str, repo: str, *, tool: str, method: str = "pip-insta
     ``with_apps`` (default): also install the classic Rosetta C++ app suite
     (``rosetta_scripts``, ``docking_protocol``, ``molfile_to_params`` …) from the
     RosettaCommons conda channel — credential-free, no license tarball — together
-    with PyRosetta, in one conda env (like ``fe-env install`` for alchemforge).
+    with PyRosetta, in one conda env (like ``chemflow install alchemforge``).
     ``rosetta_version`` optionally pins the conda ``rosetta`` build (date/release
     based, e.g. ``2024.xx`` — not the ``3.15`` tarball naming).
 
@@ -101,7 +101,7 @@ def _install(args) -> int:
         what = ("classic Rosetta apps + PyRosetta" if args.apps else "PyRosetta")
         print(f"\nRosetta environment '{args.env}' is ready ({what}). "
               f"The desktop auto-detects it; or set CHEMFLOW_ROSETTA_PYTHON. "
-              f"Run 'chemflow rosetta-env status' to verify.")
+              f"Run 'chemflow install rosetta status' to verify.")
     return 0
 
 
@@ -111,7 +111,7 @@ def _status(args) -> int:
     python = find_rosetta_python()
     print(f"Rosetta env interpreter: {python}")
     if python == sys.executable:
-        print("  (no dedicated rosetta env detected — run 'chemflow rosetta-env install')")
+        print("  (no dedicated rosetta env detected — run 'chemflow install rosetta')")
         return 0
     check = subprocess.run([python, "-c", "import pyrosetta; print(pyrosetta.version())"],
                            capture_output=True, text=True)
@@ -125,16 +125,16 @@ def _status(args) -> int:
         rs = Path(found) if found else None
     print(f"  rosetta apps: rosetta_scripts -> {rs}" if rs
           else "  rosetta apps: rosetta_scripts NOT found "
-               "(install with 'chemflow rosetta-env install --apps')")
+               "(install with 'chemflow install rosetta --apps')")
     return 0
 
 
-def add_rosetta_env_parser(subparsers) -> None:
+def add_rosetta_install_parser(subparsers) -> None:
     parser = subparsers.add_parser(
-        "rosetta-env", help="Create/link the Rosetta conda env (classic apps + PyRosetta)")
-    commands = parser.add_subparsers(dest="rosetta_env_command", required=True)
+        "rosetta", help="Create/link the Rosetta conda env (classic apps + PyRosetta)")
+    commands = parser.add_subparsers(dest="rosetta_env_command", required=False, metavar="[ACTION]")
 
-    install = commands.add_parser("install", help="Create the env and install the package into it")
+    install = parser   # `chemflow install rosetta` IS the install action
     install.add_argument("--env", default="rosetta", help="conda env name (default rosetta)")
     install.add_argument("--apps", action=argparse.BooleanOptionalAction, default=True,
                          help="also install the classic Rosetta C++ apps (conda `rosetta` from "

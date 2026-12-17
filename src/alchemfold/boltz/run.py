@@ -91,7 +91,7 @@ def build_command(conf, input_yaml: Path, out_dir: Path) -> list[str]:
     # installed by default because they conflict with chai-lab's torch pin. A
     # config without the key must NOT silently enable them — that made boltz die
     # with "ModuleNotFoundError: No module named 'cuequivariance_torch'"
-    # mid-predict. Install them with `chemflow boltz-env install` and set
+    # mid-predict. Install them with `chemflow install boltz` and set
     # no_kernels: false + boltz_command: <boltz env>/bin/boltz.
     from alchemfold._exec import boltz_kernels_enabled
 

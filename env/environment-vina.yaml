@@ -1,0 +1,56 @@
+name: vina
+
+# AutoDock Vina — classic physics-based docking, CPU only.
+#
+#     chemflow install vina
+#     chemflow install vina status
+#
+# Why its own env rather than putting Vina in the main `chemflow` one: Meeko and
+# Open Babel pull their own numpy/RDKit pins, and a docking engine that must keep
+# working is easier to pin on its own. Vina itself is small — this env is a few
+# hundred MB, not the gigabytes DiffDock or GNINA need.
+#
+# NO GPU. Vina is a CPU search; `search.cpu` in the docking config is the number
+# of threads per ligand, and throughput comes from running many ligands in
+# parallel (SLURM array), not from a card.
+#
+# What goes in and what comes out:
+#   receptor PDB  --(Meeko / Open Babel)-->  receptor PDBQT  --+
+#   ligand SDF/SMILES --(RDKit 3D + Meeko)-> ligand PDBQT   --+--> vina --> poses
+#
+# Meeko is the maintained preparation route (it replaced the old AutoDockTools
+# prepare_ligand4.py scripts) and it is what writes the PDBQT files Vina reads,
+# including the atom typing and the torsion tree. Open Babel is kept as the
+# fallback for odd inputs and for quick format conversion.
+
+channels:
+  - conda-forge
+  - bioconda
+
+dependencies:
+  # Python 3.11: matches the other engine envs, and lets `chemflow install vina`
+  # link chemflow into this env (pip install -e --no-deps) the same way.
+  - python=3.11
+  - pip
+  - setuptools>=80
+  - wheel
+
+  # --- the engine ----------------------------------------------------------------
+  # conda-forge `vina` ships the Python bindings AND the `vina` executable for
+  # AutoDock Vina 1.2.x. The bioconda `autodock-vina` package is the fallback if
+  # that build is unavailable for your platform; the installer tries both.
+  - vina
+  # Vinardo and the AD4 scoring function come with Vina 1.2; no extra package.
+
+  # --- preparation ----------------------------------------------------------------
+  - meeko>=0.5           # SDF/SMILES -> PDBQT, receptor PDBQT, and pose export back to SDF
+  - "rdkit>=2023.09"     # 3D embedding (ETKDG) and protonation of library SMILES
+  - openbabel>=3.1       # format conversion and the fallback 3D builder
+  - biopython            # receptor chains/residues when deriving a box from a site
+
+  # --- the usual scripting set ------------------------------------------------------
+  - numpy
+  - pandas
+  - pyyaml
+  - tqdm
+  - scipy

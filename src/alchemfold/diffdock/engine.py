@@ -5,14 +5,14 @@ sequence-based co-folding engines). It does *blind* docking — no pocket constr
 does not predict binding affinity; it outputs a pose **confidence** score.
 
 DiffDock-L is NOT installed in the ``alchemfold`` env. It lives in its own conda env
-(``chemflow diffdock-env install``, env file ``env/environment-diffdock.yaml``) because it needs
+(``chemflow install diffdock``, env file ``env/environment-diffdock.yaml``) because it needs
 the PyTorch-Geometric stack. AlchemFold only builds DiffDock's input CSV and runs
 ``<diffdock-env python> -m inference`` from the DiffDock repo folder. Where that env and repo are
 is found (first match wins) from:
 
   1. the config keys ``diffdock_python`` / ``diffdock_dir``
   2. ``$CHEMFLOW_DIFFDOCK_PYTHON`` / ``$CHEMFLOW_DIFFDOCK_DIR``
-  3. ``~/.config/chemflow/diffdock.yaml`` (written by ``chemflow diffdock-env install``)
+  3. ``~/.config/chemflow/diffdock.yaml`` (written by ``chemflow install diffdock``)
   4. a conda env named ``diffdock`` next to the running interpreter's env; ``<ChemFlow root>/DiffDock``
 
 ``diffdock_command`` (e.g. ``"/path/to/env/bin/python -m inference"``) overrides the interpreter.
@@ -29,8 +29,8 @@ from pathlib import Path
 _LOCATION_FILE = Path.home() / ".config" / "chemflow" / "diffdock.yaml"
 _NOT_INSTALLED = (
     "DiffDock is not installed (or not found). Install it in its own env with "
-    "`chemflow diffdock-env install` (or the desktop Environments page), then run "
-    "`chemflow diffdock-env warmup` once. To point at an existing install set "
+    "`chemflow install diffdock` (or the desktop Environments page), then run "
+    "`chemflow install diffdock warmup` once. To point at an existing install set "
     "`diffdock_python` + `diffdock_dir` in the config, or $CHEMFLOW_DIFFDOCK_PYTHON / "
     "$CHEMFLOW_DIFFDOCK_DIR."
 )
@@ -66,7 +66,7 @@ def locate(conf) -> tuple[str | None, str | None]:
     repo = (getattr(conf, "diffdock_dir", None)
             or os.environ.get("CHEMFLOW_DIFFDOCK_DIR") or rec.get("dir"))
     if not repo:
-        # <ChemFlow root>/DiffDock (sibling of src/) is where `chemflow diffdock-env install` puts it.
+        # <ChemFlow root>/DiffDock (sibling of src/) is where `chemflow install diffdock` puts it.
         cands = [Path(__file__).resolve().parents[3] / "DiffDock", Path.cwd() / "DiffDock",
                  Path.home() / "DiffDock"]
         repo = next((str(c) for c in cands if (c / "inference.py").is_file()), None)
@@ -236,7 +236,7 @@ def preflight(conf) -> list[str]:
 
     A fresh install spends ~10 min before the first docking: it builds SO(2)/SO(3) lookup tables
     (written to files in DiffDock's working dir = the repo), downloads the DiffDock-L models and
-    the ~2.5 GB ESM2 weights. `chemflow diffdock-env warmup` does all of it once. This matters most
+    the ~2.5 GB ESM2 weights. `chemflow install diffdock warmup` does all of it once. This matters most
     for SLURM arrays: tasks starting together on a fresh install all build — and write — the same
     table files at the same time.
     """
@@ -248,15 +248,15 @@ def preflight(conf) -> list[str]:
     if not all((r / f).is_file() for f in _TABLE_FILES):
         msgs.append(f"DiffDock's SO(2)/SO(3) lookup tables are not built yet in {r}: this run builds "
                     "them first (~5 min, CPU, one time). Array tasks starting together would all "
-                    "write the same files — run `chemflow diffdock-env warmup` once BEFORE submitting.")
+                    "write the same files — run `chemflow install diffdock warmup` once BEFORE submitting.")
     model_dir = Path(getattr(conf, "diffdock_model_dir", None) or r / "workdir" / "v1.1" / "score_model")
     if not model_dir.exists():
         msgs.append("DiffDock-L models are not downloaded yet (needs internet): "
-                    "run `chemflow diffdock-env warmup` once on a node with internet.")
+                    "run `chemflow install diffdock warmup` once on a node with internet.")
     esm = Path(os.environ.get("TORCH_HOME") or r / "torch_cache") / "hub" / "checkpoints" / "esm2_t33_650M_UR50D.pt"
     if not esm.is_file():
         msgs.append("The ESM2 weights (~2.5 GB) are not cached yet: this run downloads them "
-                    "(one time) — `chemflow diffdock-env warmup` does it ahead of time.")
+                    "(one time) — `chemflow install diffdock warmup` does it ahead of time.")
     return msgs
 
 

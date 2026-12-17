@@ -596,7 +596,7 @@ class ScreenPage(QWidget):
 
 
 class RosettaEnvSetupPage(QWidget):
-    """Create/link the Rosetta conda env (one-click), runs `chemflow rosetta-env`."""
+    """Create/link the Rosetta conda env (one-click), runs `chemflow install rosetta`."""
 
     def __init__(self, console=None, parent=None):
         super().__init__(parent)
@@ -636,7 +636,7 @@ class RosettaEnvSetupPage(QWidget):
         layout.addStretch()
 
     def _argv(self, dry: bool) -> list[str]:
-        argv = ["rosetta-env", "install", "--env", self.env_name.text().strip() or "rosetta",
+        argv = ["install", "rosetta", "--env", self.env_name.text().strip() or "rosetta",
                 "--method", self.method.currentText()]
         if dry:
             argv.append("--dry-run")
@@ -652,7 +652,7 @@ class RosettaEnvSetupPage(QWidget):
 
     def _status(self):
         if self._console is not None:
-            self._console.run(["rosetta-env", "status"])
+            self._console.run(["install", "rosetta", "status"])
 
 
 class ProtacModulePage(QWidget):

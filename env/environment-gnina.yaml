@@ -6,7 +6,7 @@ name: gnina
 # THIS FILE IS ONLY NEEDED FOR THE FIRST:
 #
 #   1) binary  (default)  — the upstream release binary + this env.
-#          chemflow gnina-env install
+#          chemflow install gnina
 #      The release is built on Ubuntu 22.04. It only runs on a host whose glibc is at
 #      least as new (2.35+): Ubuntu 22.04/24.04, Debian 12, a modern workstation.
 #      This env then supplies what that "static" binary still links DYNAMICALLY —
@@ -14,7 +14,7 @@ name: gnina
 #
 #   2) container          — the GNINA image run with apptainer/singularity.
 #          module load apptainer      # on HPC
-#          chemflow gnina-env install --edition container
+#          chemflow install gnina --edition container
 #      THIS ENV IS NOT USED AT ALL in that mode, and is not created. The image carries
 #      its own glibc, CUDA and cuDNN; the host only provides the GPU driver (--nv).
 #
@@ -39,7 +39,7 @@ channels:
   - conda-forge
 
 dependencies:
-  # Python 3.11: ChemFlow needs >=3.11, so `chemflow gnina-env install` can link chemflow
+  # Python 3.11: ChemFlow needs >=3.11, so `chemflow install gnina` can link chemflow
   # into this env (pip install -e --no-deps), exactly like the boltz/chai/diffdock envs.
   - python=3.11
   - pip

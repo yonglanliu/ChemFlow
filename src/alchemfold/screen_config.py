@@ -285,7 +285,7 @@ def _gnina_screen_block(*, mode, exhaustiveness, num_modes, cnn_scoring, cnn, sc
         lines.append(f'gnina_binary: "{binary}"\n')
     else:
         lines.append("# gnina_binary: \"/path/to/gnina\"      # auto-detected from "
-                     "`chemflow gnina-env install`\n")
+                     "`chemflow install gnina`\n")
     lines.append(f'gnina_mode: "{mode or "dock"}"                    # dock | minimize | score\n')
     lines.append("# The box: a pocket block above, or one of these —\n")
     if autobox_ligand:
@@ -430,7 +430,7 @@ def default_yaml_text(
             + ("diffdock_trajectory: true             # also save each ligand's best-pose diffusion trajectory -> <job>/trajectories/<id>.pdb\n"
                if diffdock_trajectory else
                "# diffdock_trajectory: true           # save each ligand's best-pose diffusion trajectory (multi-frame PDB)\n") +
-            "# DiffDock-L runs from its OWN env (chemflow diffdock-env install); auto-detected, or set:\n"
+            "# DiffDock-L runs from its OWN env (chemflow install diffdock); auto-detected, or set:\n"
             '# diffdock_python: "/path/to/envs/diffdock/bin/python"\n'
             '# diffdock_dir: "/path/to/DiffDock"\n'
             "proteins:                       # unused by DiffDock (kept for config validation)\n"
@@ -475,7 +475,7 @@ def default_yaml_text(
             _engine_block += (
                 f"sampling_steps: {int(sampling_steps)}               # Boltz-2 only\n"
                 + ("no_kernels: false               # Boltz-2 GPU kernels ON: needs the boltz env "
-                   "(chemflow boltz-env install)\n"
+                   "(chemflow install boltz)\n"
                    if not no_kernels else
                    "no_kernels: true                # Boltz-2 pure-PyTorch path (works without "
                    "cuequivariance/trifast); false = use the kernels\n")

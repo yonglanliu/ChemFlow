@@ -220,7 +220,7 @@ def _add_gnina_arguments(parser) -> None:
                        help="Force CPU (pair with --gnina-cnn-scoring none for big screens)")
     group.add_argument("--gnina-binary", default=None,
                        help="Path to the gnina wrapper (auto-detected from "
-                            "`chemflow gnina-env install`)")
+                            "`chemflow install gnina`)")
     group.add_argument("--gnina-extra-args", default=None,
                        help="Extra GNINA flags appended verbatim")
 
@@ -901,18 +901,18 @@ def build_parser() -> argparse.ArgumentParser:
     dgen.add_argument("--kernels", action=argparse.BooleanOptionalAction, default=True,
                       help="Enable Boltz-2's cuequivariance/trifast GPU kernels (default: off "
                            "→ pure-PyTorch). They live in their own env — install it with "
-                           "`chemflow boltz-env install` — because they conflict with chai's "
+                           "`chemflow install boltz` — because they conflict with chai's "
                            "torch<2.7 pin. With --kernels, a sibling conda env named 'boltz' "
                            "is preferred automatically; use --boltz-env to name another one.")
     dgen.add_argument("--boltz-env", default=None, metavar="NAME",
                       help="Conda env that holds Boltz-2 (default: the sibling env "
-                           "named 'boltz', from `chemflow boltz-env install`). Resolved "
+                           "named 'boltz', from `chemflow install boltz`). Resolved "
                            "to an absolute boltz_command in the config.")
     dgen.add_argument("--boltz-command", default=None, metavar="PATH",
                       help="Explicit path to the boltz executable (overrides --boltz-env)")
     dgen.add_argument("--chai-env", default=None, metavar="NAME",
                       help="Conda env that holds Chai-1 (default: the sibling env "
-                           "named 'chai', from `chemflow chai-env install`)")
+                           "named 'chai', from `chemflow install chai`)")
     dgen.add_argument("--chai-command", default=None, metavar="PATH",
                       help="Explicit path to the chai-lab executable (overrides --chai-env)")
     dgen.add_argument("--predict-affinity", action="store_true",
@@ -994,7 +994,7 @@ def build_parser() -> argparse.ArgumentParser:
     sgen.add_argument("--kernels", action=argparse.BooleanOptionalAction, default=True,
                       help="Boltz-2 only: enable the cuequivariance/trifast GPU kernels "
                            "(default: off → pure-PyTorch). Needs the separate env from "
-                           "`chemflow boltz-env install`; pass --boltz-env so the SLURM "
+                           "`chemflow install boltz`; pass --boltz-env so the SLURM "
                            "tasks activate it.")
     sgen.add_argument("--boltz-env", default=None, metavar="NAME",
                       help="Conda env holding Boltz-2 (default: the sibling env 'boltz'); "
@@ -1133,8 +1133,8 @@ def build_parser() -> argparse.ArgumentParser:
                             "no MSA server) through the normal stage->run->rank path")
     gtest.add_argument("--diffdock", action="store_true",
                        help="Also run a tiny DiffDock-L screen (4 ligands, DiffDock's bundled 1a0q "
-                            "receptor) through stage->run->rank; needs `chemflow diffdock-env "
-                            "install` + warmup")
+                            "receptor) through stage->run->rank; needs `chemflow install diffdock` "
+                            "+ `chemflow install diffdock warmup`")
     gtest.add_argument("--affinity", action="store_true",
                        help="With --boltz: also exercise Boltz-2 affinity prediction")
     gtest.add_argument("--submit", action="store_true",

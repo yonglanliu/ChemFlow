@@ -114,7 +114,7 @@ good compounds the gate throws away. The oracle columns of `labels.csv` (e.g. `g
 **empty** for gated‑out compounds, so the multitask surrogate is trained with those cells masked (Chemprop
 accepts empty target cells); `diffdock_confidence` is filled for everyone.
 
-**Setup.** Install DiffDock‑L in its own env first (`chemflow diffdock-env install`, then `warmup`; see
+**Setup.** Install DiffDock‑L in its own env first (`chemflow install diffdock`, then `warmup`; see
 `src/alchemfold/README.md`), then add to `al.yaml`:
 
 ```yaml

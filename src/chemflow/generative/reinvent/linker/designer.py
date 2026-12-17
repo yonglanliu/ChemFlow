@@ -1032,6 +1032,33 @@ def report_length_vs_fit(subset: Sequence[LinkerCandidate],
             f"length is not the only thing deciding it.")
 
 
+def report_pose_yield(subset: Sequence[LinkerCandidate],
+                      log: Callable[[str], None] = print) -> None:
+    """Log how many usable poses the sampling actually produced per attempt.
+
+    "I sampled 200 — how many poses did I get?" is the question that decides
+    whether to raise the budget, and it cannot be read off the settings: a
+    molecule abandoned early tried fewer than ``--n-confs``, and most attempts
+    fail on a marginal linker. So report kept and tried as measured.
+    """
+    pairs = [(c.scores.get("fit_n_conformers"), c.scores.get("fit_attempts"))
+             for c in subset]
+    pairs = [(int(k), int(t)) for k, t in pairs
+             if isinstance(k, int) and isinstance(t, int) and t > 0]
+    if not pairs:
+        return
+    kept = sum(k for k, _t in pairs)
+    tried = sum(t for _k, t in pairs)
+    rates = sorted(k / t for k, t in pairs)
+    median = rates[len(rates) // 2]
+    dry = sum(1 for k, _t in pairs if k == 0)
+    log(f"  pose yield: {kept} kept from {tried} attempts across {len(pairs)} molecule(s) "
+        f"({100 * kept / tried:.0f}% overall, median {100 * median:.0f}% per molecule)")
+    if dry:
+        log(f"    {dry} molecule(s) produced no pose at all — raising the budget will not "
+            f"help those; they are the ones to check for reach or exit-vector problems.")
+
+
 def summarize_fit(subset: Sequence[LinkerCandidate], log: Callable[[str], None]) -> None:
     """Log how the 3D fit went and, for every failure kind, the reason and what to try."""
     from collections import Counter
@@ -1052,6 +1079,7 @@ def summarize_fit(subset: Sequence[LinkerCandidate], log: Callable[[str], None])
             "fits. They are in protac_poses.sdf with their warhead RMSD: open them to see "
             "how they miss, do not treat them as poses.")
     report_length_vs_fit(subset, log)
+    report_pose_yield(subset, log)
     for kind, advice in (
         (fit3d.STATUS_NEAR_MISS,
          "the conformers exist but cannot reach both poses at once — check the exit vectors "

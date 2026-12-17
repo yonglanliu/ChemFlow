@@ -23,7 +23,7 @@ source <conda-prefix>/etc/profile.d/conda.sh
 ## 1. Create the `alchemforge` environment
 
 Two equivalent routes. Both use the same package pins
-(`env/environment-alchemforge-hpc.yaml` and `chemflow fe-env install` are kept in sync
+(`env/environment-alchemforge-hpc.yaml` and `chemflow install alchemforge` are kept in sync
 by a test).
 
 **A. From the yaml (works without ChemFlow installed first).** Run from any
@@ -41,7 +41,7 @@ python -m pip install /path/to/ChemFlow/pmx --no-deps --no-build-isolation      
 e.g. a base ML env where you ran `pip install -e /path/to/ChemFlow`):
 
 ```bash
-chemflow fe-env install --cuda 12.6      # creates env 'alchemforge' (python 3.12) + links chemflow + PMX
+chemflow install alchemforge --cuda 12.6      # creates env 'alchemforge' (python 3.12) + links chemflow + PMX
 ```
 
 `--cuda 12.6` adds `cuda-version`/`cuda-toolkit`, sets `CONDA_OVERRIDE_CUDA` (so the
@@ -58,17 +58,17 @@ low-memory login node where the solve is OOM-killed (`exit -9`), add `--staged`.
 Other tools keep their own envs:
 
 ```bash
-chemflow rosetta-env install                   # PyRosetta (CPU; needs a RosettaCommons license)
-chemflow reinvent-env install --reinvent-src /path/to/REINVENT4
+chemflow install rosetta                   # PyRosetta (CPU; needs a RosettaCommons license)
+chemflow install reinvent --reinvent-src /path/to/REINVENT4
 ```
 
 Check what was detected at any time, and test the GPU from an allocated GPU node
 (not the login node):
 
 ```bash
-chemflow fe-env status
-chemflow rosetta-env status
-chemflow reinvent-env status
+chemflow install alchemforge status
+chemflow install rosetta status
+chemflow install reinvent status
 alchemforge gpu-test
 ```
 
@@ -79,7 +79,7 @@ first so you know the driver and its maximum CUDA version.
 
 - **OpenMM: `CUDA_ERROR_UNSUPPORTED_PTX_VERSION (222)`** — the env's CUDA toolkit is
   newer than the node's driver. Reinstall with a CUDA pin at or below the driver's
-  "CUDA Version" from `nvidia-smi`, e.g. `chemflow fe-env install --env alchemforge
+  "CUDA Version" from `nvidia-smi`, e.g. `chemflow install alchemforge --env alchemforge
   --cuda 12.2 --recreate` (or just `mamba install -n alchemforge -c conda-forge
   cuda-version=12.2 cuda-toolkit=12.2`).
 - **GROMACS: `GPU support: OpenCL` / `Cannot run short-ranged nonbonded interactions
@@ -186,6 +186,6 @@ alchemforge mmgbsa aggregate /path/to/md_runs/mmgbsa_batch     # ranked CSV
 
 | Tool                          | Install                                                | Link / detect                                  |
 |-------------------------------|--------------------------------------------------------|------------------------------------------------|
-| OpenFE + GROMACS/PMX + OpenMM | `chemflow fe-env install --cuda X` or the HPC yaml     | env `alchemforge` / `CHEMFLOW_FE_PYTHON`, `CHEMFLOW_GMX_PYTHON` |
-| PyRosetta                     | `chemflow rosetta-env install`                         | env `pyrosetta` / `CHEMFLOW_ROSETTA_PYTHON`    |
-| REINVENT4                     | `chemflow reinvent-env install`                        | `reinvent` exe / `REINVENT_COMMAND`            |
+| OpenFE + GROMACS/PMX + OpenMM | `chemflow install alchemforge --cuda X` or the HPC yaml     | env `alchemforge` / `CHEMFLOW_FE_PYTHON`, `CHEMFLOW_GMX_PYTHON` |
+| PyRosetta                     | `chemflow install rosetta`                         | env `pyrosetta` / `CHEMFLOW_ROSETTA_PYTHON`    |
+| REINVENT4                     | `chemflow install reinvent`                        | `reinvent` exe / `REINVENT_COMMAND`            |

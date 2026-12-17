@@ -132,6 +132,7 @@ class FitResult:
     pose_rmsd: float | None = None    # how well the warheads landed on their poses, in A
     molblock: str | None = None       # best 3D pose of the whole PROTAC
     status: str | None = None         # overrides the status derived from ok/n_embedded
+    attempts: int | None = None       # sampling attempts made (the yield's denominator)
 
 
 # ---------------------------------------------------------------------------
@@ -328,7 +329,12 @@ def _optimize_confs(molh, conf_ids: Iterable[int], fixed: Sequence[int], *,
         for idx in fixed:
             ff.AddFixedPoint(int(idx))
         if minimize:
-            ff.Minimize(maxIts=1000)
+            # Same convergence standard as the pinned structure: strain is a
+            # difference of two energies, so one of them being half-relaxed
+            # poisons it.
+            for _ in range(MIN_ROUNDS_FULL):
+                if ff.Minimize(maxIts=MIN_ITS_FULL) == 0:
+                    break
         energies[cid] = float(ff.CalcEnergy())
     return energies
 
@@ -384,6 +390,7 @@ def evaluate_fit(protac_smiles: str, ctx: FitContext, linker_length: int | None 
 
     molh = Chem.AddHs(protac)                          # heavy-atom indices are preserved
     protocol = (ctx.protocol or PROTOCOL_ETKDG).lower()
+    attempts: int | None = None
     gap_txt = f" Exit-point distance in your poses: {gap:.1f} A." if gap is not None else ""
     if protocol == PROTOCOL_PRESAMPLED:
         conf_ids = _presampled_conformers(molh, protac, ctx)
@@ -396,7 +403,7 @@ def evaluate_fit(protac_smiles: str, ctx: FitContext, linker_length: int | None 
     elif protocol == PROTOCOL_MCMM:
         conf_ids = _mcmm_conformers(molh, map1, map2, coord_map, ctx)
     elif protocol == PROTOCOL_CCD:
-        conf_ids = _ccd_conformers(molh, map1, map2, coord_map, ctx)
+        conf_ids, attempts = _ccd_conformers(molh, map1, map2, coord_map, ctx)
     else:
         conf_ids, pinned = _embed_constrained(molh, map1, map2, ctx)
     if not conf_ids:
@@ -503,6 +510,7 @@ def evaluate_fit(protac_smiles: str, ctx: FitContext, linker_length: int | None 
         strain=strain,
         exit_gap=gap,
         pose_rmsd=best_rmsd,
+        attempts=attempts,
         molblock=Chem.MolToMolBlock(molh, confId=best_cid),
         status=(STATUS_NEAR_MISS if strict and not reached else None),
     )
@@ -708,7 +716,24 @@ def _pose_rmsd_of(positions, coord_map: dict) -> float:
     return float(np.sqrt(((moved - target) ** 2).sum(axis=1).mean()))
 
 
-def _minimize_one(molh, cid: int, props, fixed: Sequence[int]) -> float:
+#: Minimisation budget. A Monte Carlo step only needs a quick relax, but a
+#: structure whose warheads were just snapped onto their poses starts far from
+#: any minimum: stopping early there leaves a half-relaxed geometry whose energy
+#: is meaningless, and the strain reported from it is pure artefact.
+MIN_ITS_QUICK = 200
+MIN_ITS_FULL = 2000
+MIN_ROUNDS_FULL = 10
+
+
+def _minimize_one(molh, cid: int, props, fixed: Sequence[int], *,
+                  max_its: int = MIN_ITS_QUICK, rounds: int = 1) -> float:
+    """Minimise one conformer with ``fixed`` atoms held, and return its energy.
+
+    ``Minimize`` returns 0 when it converged and 1 when it ran out of steps, so
+    for the full budget we keep calling it until it says it is done. Reporting
+    the energy of a structure that never converged is how a perfectly ordinary
+    pose ends up with a four-figure strain.
+    """
     from rdkit.Chem import AllChem
 
     ff = (AllChem.MMFFGetMoleculeForceField(molh, props, confId=cid) if props is not None
@@ -717,7 +742,9 @@ def _minimize_one(molh, cid: int, props, fixed: Sequence[int]) -> float:
         return float("inf")
     for idx in fixed:
         ff.AddFixedPoint(int(idx))
-    ff.Minimize(maxIts=200)
+    for _ in range(max(1, int(rounds))):
+        if ff.Minimize(maxIts=max_its) == 0:
+            break
     return float(ff.CalcEnergy())
 
 
@@ -886,7 +913,10 @@ def pin_warheads(molh, conf_ids: Iterable[int], coord_map: dict,
         before = list(conf.GetPositions())
         for idx, point in coord_map.items():
             conf.SetAtomPosition(idx, point)
-        energy = _minimize_one(molh, cid, props, fixed)
+        # Full budget: this conformer was just displaced onto the poses, so it
+        # starts nowhere near a minimum and a quick relax would leave it there.
+        energy = _minimize_one(molh, cid, props, fixed,
+                               max_its=MIN_ITS_FULL, rounds=MIN_ROUNDS_FULL)
         if not math.isfinite(energy):
             # The snap produced geometry the force field cannot evaluate (usually
             # atoms on top of each other). Put the conformer back rather than
@@ -1027,7 +1057,7 @@ def close_linker(positions, molh, torsions, targets: dict, *, hold=(),
 
 
 def _ccd_conformers(molh, map1: dict, map2: dict, coord_map: dict,
-                    ctx: "FitContext") -> list[int]:
+                    ctx: "FitContext") -> tuple[list[int], int]:
     """Sample linker conformations with BOTH ligands held at their input poses.
 
     This is the loop-closure problem, not a conformer-generation problem. Both
@@ -1063,6 +1093,7 @@ def _ccd_conformers(molh, map1: dict, map2: dict, coord_map: dict,
     kept: list[int] = []
     best_id, best_rmsd = None, float("inf")
 
+    tried = 0
     for attempt in range(want):
         if give_up_early(attempt, len(kept), best_rmsd, ctx.pose_tolerance,
                          ctx.ccd_probe):
@@ -1070,6 +1101,7 @@ def _ccd_conformers(molh, map1: dict, map2: dict, coord_map: dict,
             # the remaining budget is better spent on the next molecule. The best
             # attempt so far is still returned, so there is something to look at.
             break
+        tried += 1
         positions = base.copy()
         # A fresh random shape each time, or every closure converges to the same
         # answer and the "sample" is one conformation repeated.
@@ -1097,8 +1129,10 @@ def _ccd_conformers(molh, map1: dict, map2: dict, coord_map: dict,
         if rmsd < best_rmsd:
             best_rmsd, best_id = rmsd, cid
     # Returning the best near-miss rather than nothing keeps the promise that a
-    # run always produces something to look at.
-    return kept or ([best_id] if best_id is not None else [])
+    # run always produces something to look at. The attempt count comes back too:
+    # closures alone are half a yield, and the denominator is not --n-confs when
+    # the molecule was abandoned early.
+    return kept or ([best_id] if best_id is not None else []), tried
 
 
 def _free_fallback(molh, coord_map: dict, ctx: "FitContext") -> tuple[str | None, float | None, int]:
@@ -1220,6 +1254,7 @@ def _store_result(cand: LinkerCandidate, result: "FitResult") -> None:
         "fit_strain": result.strain,
         "fit_pose_rmsd": result.pose_rmsd,
         "fit_n_conformers": result.n_embedded,
+        "fit_attempts": result.attempts,
     })
     cand.fit_molblock = result.molblock
     if result.reason:

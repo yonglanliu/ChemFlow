@@ -12,7 +12,7 @@ name: alchemforge
 #   python -m pip install -e . --no-deps --no-build-isolation     # chemflow + alchemforge
 #   python -m pip install ./pmx --no-deps --no-build-isolation    # PMX (GROMACS hybrids)
 # or do all of it with:  scripts/dev_install.sh
-# (`chemflow fe-env install`, used by the desktop Environments page, installs the
+# (`chemflow install alchemforge`, used by the desktop Environments page, installs the
 # same package pins; tests/test_chemflow_fe_env_install.py keeps them in sync.)
 #
 # For NVIDIA GPU HPC nodes use env/environment-alchemforge-hpc.yaml instead.

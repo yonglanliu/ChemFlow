@@ -63,7 +63,7 @@ options: ""                   # your wrapper's own flags (box, exhaustiveness, â
 # poses: none exposed to ChemFlow -> GNINA rescoring is not available here
 """,
     "gnina": """\
-engine: gnina                 # CNN-scored docking (own env: chemflow gnina-env install)
+engine: gnina                 # CNN-scored docking (own env: chemflow install gnina)
 receptor: "receptor.pdb"      # receptor .pdb WITH hydrogens
 modules: []                   # none â€” gnina runs in its own conda env
 # REQUIRED: gnina needs a BOX on top of the receptor.
@@ -74,7 +74,7 @@ options: "--gnina-autobox-ligand crystal_ligand.sdf --gnina-exhaustiveness 8"
 # targets: cnn_affinity (HIGHER = better, primary), cnn_score, gnina_affinity
 """,
     "diffdock": """\
-engine: diffdock              # DiffDock-L (own env: chemflow diffdock-env install)
+engine: diffdock              # DiffDock-L (own env: chemflow install diffdock)
 receptor: "receptor.pdb"      # no box needed
 modules: []
 options: "--samples 10 --steps 20"

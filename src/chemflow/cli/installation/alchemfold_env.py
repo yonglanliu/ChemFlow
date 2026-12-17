@@ -3,9 +3,9 @@
 Superseded by one conda env per docking engine, so each can pin the PyTorch it
 needs without fighting the others:
 
-    chemflow boltz-env install          # Boltz-2 (+ cuEquivariance kernels)
-    chemflow chai-env install           # Chai-1  (pins torch<2.7)
-    chemflow diffdock-env install       # DiffDock-L (+ its repo)
+    chemflow install boltz          # Boltz-2 (+ cuEquivariance kernels)
+    chemflow install chai           # Chai-1  (pins torch<2.7)
+    chemflow install diffdock       # DiffDock-L (+ its repo)
 
 AlchemFold itself no longer needs an env of its own: it runs from the
 ``chemflow`` env and resolves each engine's executable from the engine's env.
@@ -28,7 +28,7 @@ _PACKAGES = ("boltz", "chai_lab", "pyarrow")
 # NOT installed here: the current cuequivariance-ops wheels pull a very new PyTorch
 # (2.11+/CUDA 13) that breaks chai_lab's torch<2.7 pin. AlchemFold defaults Boltz to
 # `no_kernels: true` (pure-PyTorch). For max Boltz speed install the separate
-# boltz-only env instead: `chemflow boltz-env install` (env/environment-boltz.yaml),
+# boltz-only env instead: `chemflow install boltz` (env/environment-boltz.yaml),
 # then set `no_kernels: false` — AlchemFold resolves `boltz` from that env
 # automatically when the kernels are enabled.
 # Conda deps that must match env/environment-alchemfold.yaml so the CLI/desktop
@@ -58,7 +58,7 @@ def _repo_root() -> Path:
                     return parent
             except OSError:
                 pass
-    return fallback or here.parents[3]
+    return fallback or here.parents[4]
 
 
 def install_commands(env: str, repo: str, *, tool: str, channel: str = "conda-forge",
@@ -95,9 +95,9 @@ def _env_exists(tool: str, env: str) -> bool:
 
 _DEPRECATION = (
     "NOTE: 'alchemfold-env' is deprecated — engines now get one env each:\n"
-    "        chemflow boltz-env install      # Boltz-2 (+ GPU kernels)\n"
-    "        chemflow chai-env install       # Chai-1\n"
-    "        chemflow diffdock-env install   # DiffDock-L\n"
+    "        chemflow install boltz      # Boltz-2 (+ GPU kernels)\n"
+    "        chemflow install chai       # Chai-1\n"
+    "        chemflow install diffdock   # DiffDock-L\n"
     "      AlchemFold runs from the chemflow env and calls each engine in its own.\n"
     "      This command still works for existing setups."
 )
@@ -164,15 +164,15 @@ def _status(args) -> int:
     return 0
 
 
-def add_alchemfold_env_parser(subparsers) -> None:
+def add_alchemfold_install_parser(subparsers) -> None:
     parser = subparsers.add_parser(
-        "alchemfold-env",
-        help="DEPRECATED shared engine env — use boltz-env / chai-env / diffdock-env")
+        "alchemfold",
+        help="DEPRECATED shared engine env — use `install boltz` / `chai` / `diffdock`")
     parser.add_argument("--quiet-deprecation", action="store_true",
                         help="do not print the deprecation notice")
-    commands = parser.add_subparsers(dest="alchemfold_env_command", required=True)
+    commands = parser.add_subparsers(dest="alchemfold_env_command", required=False, metavar="[ACTION]")
 
-    install = commands.add_parser("install", help="Create the env and install Boltz-2 + Chai-1 + chemflow")
+    install = parser   # `chemflow install alchemfold` IS the install action
     install.add_argument("--env", default=_DEFAULT_ENV, help=f"conda env name (default {_DEFAULT_ENV})")
     install.add_argument("--channel", default="conda-forge")
     install.add_argument("--python-version", default="3.11")

@@ -27,7 +27,7 @@ which you already have:</p>
 </div>
 
 ```bash
-chemflow list-available
+chemflow install list-available
 ```
 
 ## Tutorials

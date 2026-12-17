@@ -593,6 +593,7 @@ class CompoundSelectionPage(QWidget):
         stages.addWidget(self._stage2_card(), 3)
         layout.addLayout(stages)
         layout.addWidget(self._workspace_card())
+        layout.addWidget(self._workflow_card())
         layout.addWidget(self._result_card())
         layout.addStretch()
 
@@ -786,6 +787,169 @@ class CompoundSelectionPage(QWidget):
         self.stage2_label.setObjectName("Muted")
         card.body.addWidget(self.stage2_label)
         return card
+
+    def _workflow_card(self) -> Card:
+        """Hit / lead prioritisation: the same YAML workflow the CLI runs.
+
+        The cards above are the interactive route — look at the data, set
+        constraints by hand, inspect the map. This card is the reproducible
+        one: pick a mode, and the gates, the four-tier budget and the
+        diversity rules come from the shipped preset, which you can save as
+        YAML, edit, and re-run headless with
+        ``chemflow com_sel hit --config …``.
+        """
+        card = Card("6 · Prioritisation workflow (hit / lead)",
+                    "One engine, two presets. Hit selection uses a wide window and buys "
+                    "coverage; lead selection tightens the window, drops fragments and "
+                    "spends more of the budget where two scores agree. Everything is a "
+                    "number in the YAML — save it, edit it, run it again.")
+
+        row = QHBoxLayout()
+        self.workflow_mode = NoScrollComboBox()
+        self.workflow_mode.addItem("Hit selection", "hit")
+        self.workflow_mode.addItem("Lead selection", "lead")
+        self.workflow_mode.currentIndexChanged.connect(self._workflow_mode_changed)
+        self.workflow_n = NoScrollSpinBox()
+        self.workflow_n.setRange(1, 100000)
+        self.workflow_n.setValue(200)
+        self.workflow_n.setToolTip("How many compounds the budget buys")
+        self.workflow_figures = QCheckBox("Write figures")
+        self.workflow_figures.setChecked(True)
+        self.workflow_figures.setToolTip(
+            "Property panels (pool against picks: scores, size, cLogP, strain, "
+            "scaffold occupancy) and the chemical-space map with cluster coverage.")
+        self.workflow_out = QLineEdit("prioritization")
+        self.workflow_out.setToolTip("Folder for the tables, poses, figures and report")
+        row.addWidget(field("Mode", self.workflow_mode))
+        row.addWidget(field("Compounds", self.workflow_n))
+        row.addWidget(field("Output folder", self.workflow_out), 2)
+        row.addWidget(self.workflow_figures)
+        row.addStretch()
+        card.body.addLayout(row)
+
+        self.workflow_summary = QLabel("")
+        self.workflow_summary.setWordWrap(True)
+        self.workflow_summary.setStyleSheet("color: #64748b;")
+        card.body.addWidget(self.workflow_summary)
+
+        buttons = QHBoxLayout()
+        load_btn = QPushButton("Load YAML…")
+        load_btn.clicked.connect(self._workflow_load_yaml)
+        save_btn = QPushButton("Save YAML…")
+        save_btn.clicked.connect(self._workflow_save_yaml)
+        self.workflow_button = action_button("Run prioritisation")
+        self.workflow_button.clicked.connect(self._workflow_run)
+        buttons.addWidget(load_btn)
+        buttons.addWidget(save_btn)
+        buttons.addStretch()
+        buttons.addWidget(self.workflow_button)
+        card.body.addLayout(buttons)
+        self._workflow_config = None          # a loaded YAML, if there is one
+        self._workflow_mode_changed()
+        return card
+
+    # ------------------------------------------------------- workflow card
+    def _workflow_cfg(self) -> dict:
+        """Preset (or loaded file) plus whatever the three widgets say."""
+        from chemflow.selection.prioritize import config as prioritize_config
+
+        mode = self.workflow_mode.currentData() or "hit"
+        base = self._workflow_config or prioritize_config.preset(mode)
+        cfg = prioritize_config.load(None, mode=mode, overrides=base) \
+            if self._workflow_config else base
+        cfg["input"]["poses"] = self.input_file.text()
+        cfg["selection"]["n"] = int(self.workflow_n.value())
+        cfg["figures"]["enabled"] = bool(self.workflow_figures.isChecked())
+        cfg["output"]["dir"] = self.workflow_out.text() or "prioritization"
+        return cfg
+
+    def _workflow_mode_changed(self, *_args) -> None:
+        try:
+            cfg = self._workflow_cfg()
+        except Exception as exc:                 # never let a combo break the page
+            self.workflow_summary.setText(str(exc))
+            return
+        gates, sel = cfg["gates"], cfg["selection"]
+        if not self._workflow_config:
+            self.workflow_n.setValue(int(sel["n"]))
+        shares = ", ".join(f"{k} {int(round(v * 100))}%" for k, v in sel["shares"].items())
+        self.workflow_summary.setText(
+            f"Gates — CNNscore ≥ {gates['min_cnnscore']}, strain ≤ {gates['max_strain']}, "
+            f"MW ≤ {gates['max_mw']}, cLogP ≤ {gates['max_clogp']}, "
+            f"TPSA ≤ {gates['max_tpsa']}"
+            + (f", QED ≥ {gates['min_qed']}" if gates.get("min_qed") else "")
+            + f".   Budget — {shares}.   Diversity — Tanimoto ≤ "
+            f"{sel['max_similarity']}, at most {sel['max_per_scaffold']} per scaffold.")
+
+    def _workflow_load_yaml(self) -> None:
+        from chemflow.selection.prioritize import config as prioritize_config
+
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Open a prioritisation workflow", "", "YAML (*.yaml *.yml)")
+        if not path:
+            return
+        try:
+            cfg = prioritize_config.load(path)
+        except Exception as exc:
+            self._say(f"Could not read {Path(path).name}: {exc}")
+            return
+        self._workflow_config = cfg
+        index = self.workflow_mode.findData(cfg.get("mode", "hit"))
+        if index >= 0:
+            self.workflow_mode.setCurrentIndex(index)
+        self.workflow_n.setValue(int(cfg["selection"]["n"]))
+        self.workflow_figures.setChecked(bool(cfg["figures"]["enabled"]))
+        self.workflow_out.setText(str(cfg["output"]["dir"]))
+        if cfg["input"].get("poses") and not self.input_file.text():
+            self.input_file.setText(str(cfg["input"]["poses"]))
+        self._workflow_mode_changed()
+        self._say(f"Loaded {Path(path).name}")
+
+    def _workflow_save_yaml(self) -> None:
+        from chemflow.selection.prioritize import config as prioritize_config
+
+        path, _filter = QFileDialog.getSaveFileName(
+            self, "Save the workflow", "com_sel.yaml", "YAML (*.yaml *.yml)")
+        if not path:
+            return
+        try:
+            cfg = self._workflow_cfg()
+            Path(path).write_text(prioritize_config.to_yaml(cfg, commented=True),
+                                  encoding="utf-8")
+        except Exception as exc:
+            self._say(f"Could not write {Path(path).name}: {exc}")
+            return
+        mode = cfg["mode"]
+        self._say(f"Saved {Path(path).name} — run it with "
+                  f"chemflow com_sel {mode} --config {path}")
+
+    def _workflow_run(self) -> None:
+        if not self.input_file.text():
+            self._say("Choose a compound file first — the workflow reads it from disk.")
+            return
+        try:
+            cfg = self._workflow_cfg()
+        except Exception as exc:
+            self._say(f"Configuration error: {exc}")
+            return
+
+        def work():
+            from chemflow.selection.prioritize import run as run_workflow
+
+            lines: list[str] = []
+            result = run_workflow(cfg, log=lines.append)
+            return result, "\n".join(lines)
+
+        self._async(f"Running {cfg['mode']} selection", work, self._workflow_done)
+
+    def _workflow_done(self, result) -> None:
+        outcome, log = result
+        outputs = "\n".join(f"{name}: {path}" for name, path in outcome.outputs.items())
+        self.workflow_summary.setText(outcome.text.replace("\n", "<br>")
+                                      .replace("  ", "&nbsp;&nbsp;"))
+        self.result_summary.setText(outcome.text + "\n\n" + outputs)
+        self._say(f"{len(outcome.picked):,} compounds selected — written to "
+                  f"{outcome.cfg['output']['dir']}")
 
     def _workspace_card(self) -> Card:
         """Map, table, structure and radar plot in ONE card so they can be read together:

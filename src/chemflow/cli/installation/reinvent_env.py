@@ -1,12 +1,12 @@
-"""``chemflow reinvent-env`` — create the REINVENT4 environment.
+"""``chemflow install reinvent`` — create the REINVENT4 environment.
 
 REINVENT4 pins torch and other heavy deps, so it must live in its own conda env
 (co-installing breaks ChemFlow's ML stack). This builds a py3.11 env and installs
 REINVENT4 from its source clone. The resulting ``reinvent`` executable is then
 auto-detected by the linker designer (or set via the REINVENT4 executable field).
 
-    chemflow reinvent-env status
-    chemflow reinvent-env install --reinvent-src ~/REINVENT4
+    chemflow install reinvent status
+    chemflow install reinvent --reinvent-src ~/REINVENT4
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def _repo_root() -> Path:
     for parent in here.parents:
         if (parent / "env" / "environment-reinvent.yaml").is_file():
             return parent
-    return here.parents[3]
+    return here.parents[4]
 
 
 def _is_reinvent_src(path: Path) -> bool:
@@ -180,16 +180,16 @@ def _status(args) -> int:
     cmd = find_reinvent_command()
     print(f"REINVENT4 executable: {cmd}")
     if cmd == "reinvent":
-        print("  (not found on PATH or in a reinvent env — run 'chemflow reinvent-env install')")
+        print("  (not found on PATH or in a reinvent env — run 'chemflow install reinvent')")
     return 0
 
 
-def add_reinvent_env_parser(subparsers) -> None:
+def add_reinvent_install_parser(subparsers) -> None:
     parser = subparsers.add_parser(
-        "reinvent-env", help="Create the REINVENT4 conda environment from source")
-    commands = parser.add_subparsers(dest="reinvent_env_command", required=True)
+        "reinvent", help="Create the REINVENT4 conda environment from source")
+    commands = parser.add_subparsers(dest="reinvent_env_command", required=False, metavar="[ACTION]")
 
-    install = commands.add_parser("install", help="Create the env and install REINVENT4")
+    install = parser   # `chemflow install reinvent` IS the install action
     install.add_argument("--env", default="reinvent", help="conda env name (default reinvent)")
     install.add_argument("--reinvent-src", default=None,
                          help="path to the REINVENT4 source clone (default: bundled REINVENT4/)")

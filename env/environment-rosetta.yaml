@@ -11,7 +11,7 @@
 #   python -m pip install -e . --no-deps                # link chemflow into the env
 #
 # Equivalent one-liner (what the desktop "Rosetta" Environments card runs):
-#   chemflow rosetta-env install                        # installs rosetta + pyrosetta, links chemflow
+#   chemflow install rosetta                        # installs rosetta + pyrosetta, links chemflow
 #
 # PyRosetta/Rosetta are free for academic / non-commercial use (request a license
 # from UW CoMotion); commercial use requires a paid license.

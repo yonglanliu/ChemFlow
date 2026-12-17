@@ -2,7 +2,7 @@
 
 Thin counterpart to :mod:`chemflow.desktop.diffdock_env`, but simpler: GNINA is a single
 executable rather than an env + repo, so all the desktop needs is the path of the wrapper
-that ``chemflow gnina-env install`` recorded. The actual run happens in
+that ``chemflow install gnina`` recorded. The actual run happens in
 :mod:`alchemfold.gnina.engine`, which resolves it the same way.
 """
 
@@ -59,7 +59,7 @@ def gnina_status() -> tuple[bool, str]:
     # A startup failure goes to stderr, so it arrives here looking like a version string.
     # Detect it explicitly, or the page would report the error as the installed version.
     try:
-        from chemflow.cli.gnina_env import glibc_too_old, missing_library
+        from chemflow.cli.installation.gnina_env import glibc_too_old, missing_library
 
         need, lib = glibc_too_old(version), missing_library(version)
     except Exception:
